@@ -22,9 +22,6 @@ export function FriendsPage() {
 
   const [social, setSocial] = useState<SocialOverviewResponse | null>(null);
   const [loadingSocial, setLoadingSocial] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<PublicUserCard[]>([]);
-  const [searching, setSearching] = useState(true);
   const [connTab, setConnTab] = useState<'friends' | 'followers' | 'following'>('friends');
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -39,31 +36,14 @@ export function FriendsPage() {
     }
   }, []);
 
-  const runSearch = useCallback(async (q: string) => {
-    setSearching(true);
-    try {
-      const res = await api.searchUsers(q);
-      setSearchResults(res.users);
-    } finally {
-      setSearching(false);
-    }
-  }, []);
-
   useEffect(() => {
     void loadSocial();
     const onSocialUpdated = () => {
-      void Promise.all([loadSocial(), runSearch(searchQuery)]);
+      void loadSocial();
     };
     window.addEventListener('dtr:social-updated', onSocialUpdated);
     return () => window.removeEventListener('dtr:social-updated', onSocialUpdated);
-  }, [loadSocial, runSearch, searchQuery]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void runSearch(searchQuery);
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [searchQuery, runSearch]);
+  }, [loadSocial]);
 
   const handleFollowToggle = async (person: PublicUserCard) => {
     setBusyUserId(person.id);
@@ -73,7 +53,7 @@ export function FriendsPage() {
       } else {
         await api.followUser(person.slug || person.id);
       }
-      await Promise.all([loadSocial(), runSearch(searchQuery)]);
+      await loadSocial();
       window.dispatchEvent(new CustomEvent('dtr:social-updated'));
     } finally {
       setBusyUserId(null);
@@ -222,42 +202,26 @@ export function FriendsPage() {
         </div>
       </div>
 
-      {/* Prominent Find People Search Card RIGHT AT THE TOP */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#171923] via-[#13151c] to-[#1a1418] border border-white/[0.1] p-4 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Search className="w-5 h-5 text-[#e09f5a] shrink-0" />
-            <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
+      {/* Global Search Promo Banner */}
+      <section className="rounded-2xl bg-gradient-to-br from-[#171923] via-[#13151c] to-[#1a1418] border border-white/[0.1] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-[#e09f5a]/15 border border-[#e09f5a]/30 flex items-center justify-center text-[#e09f5a] shrink-0">
+            <Search className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="font-display text-sm sm:text-base font-bold text-[#f3efe6]">
               {t.findPeopleHeroTitle}
             </h2>
+            <p className="text-xs text-[#9ca3af] mt-0.5">{t.searchEmptyHint}</p>
           </div>
-          <span className="text-[11px] text-[#9ca3af] font-mono-num">
-            {t.foundCount} {searchResults.length}
-          </span>
         </div>
-
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#6b7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t.searchPeopleBySlugPlaceholder}
-            className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#0b0c10] border border-white/15 text-sm text-[#f3efe6] placeholder:text-[#6b7280] focus:outline-none focus:border-[#e09f5a]"
-          />
-        </div>
-
-        {searching ? (
-          <div className="py-6 flex justify-center">
-            <Loader2 className="w-5 h-5 animate-spin text-[#e09f5a]" />
-          </div>
-        ) : searchResults.length === 0 ? (
-          <div className="rounded-xl bg-[#0b0c10]/50 border border-dashed border-white/10 p-6 text-center text-xs sm:text-sm text-[#9ca3af]">
-            {t.noUsersFound}
-          </div>
-        ) : (
-          <div className="space-y-2.5">{searchResults.map(renderUserCard)}</div>
-        )}
+        <Link
+          to="/search?type=users"
+          className="h-9 px-4 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+        >
+          <Search className="w-3.5 h-3.5" />
+          <span>{t.openInSearchUsers}</span>
+        </Link>
       </section>
 
       {/* Connections Tabs */}

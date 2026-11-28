@@ -49,6 +49,14 @@
   html,
   body {
     overflow-x: clip;
+    scroll-padding-top: 7.5rem;
+  }
+
+  @media (min-width: 1024px) {
+    html,
+    body {
+      scroll-padding-top: 5rem;
+    }
   }
 
   body {
@@ -75,15 +83,25 @@
 
 /* Light-theme overrides so every dark-coded surface/text/border adapts cleanly */
 html.light .bg-\[\#0b0c10\],
+html.light .bg-\[\#0b0c10\]\/95,
+html.light .bg-\[\#0b0c10\]\/90,
 html.light .bg-\[\#0b0c10\]\/85,
 html.light .bg-\[\#0b0c10\]\/80,
+html.light .bg-\[\#0b0c10\]\/75,
 html.light .bg-\[\#0b0c10\]\/70,
-html.light .bg-\[\#0b0c10\]\/60 {
+html.light .bg-\[\#0b0c10\]\/60,
+html.light .hover\:bg-\[\#0b0c10\]:hover {
   background-color: var(--bg-input) !important;
 }
 
 html.light .bg-\[\#13151c\],
-html.light .bg-\[\#0f1117\] {
+html.light .bg-\[\#13151c\]\/95,
+html.light .bg-\[\#13151c\]\/90,
+html.light .bg-\[\#13151c\]\/80,
+html.light .bg-\[\#0f1117\],
+html.light .bg-\[\#0f1117\]\/95,
+html.light .bg-\[\#0f1117\]\/90,
+html.light .bg-\[\#0f1117\]\/80 {
   background-color: var(--bg-card) !important;
 }
 

@@ -351,12 +351,103 @@ async function createSchema(db: Db): Promise<void> {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      type TEXT NOT NULL CHECK (type IN ('new_follower', 'became_friends')),
+      type TEXT NOT NULL CHECK (type IN (
+        'new_follower', 'became_friends',
+        'rating_comment', 'comment_reply', 'rating_reaction', 'comment_reaction',
+        'new_message', 'message_reaction'
+      )),
+      metadata_json TEXT,
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_id, is_read, created_at);
+
+    CREATE TABLE IF NOT EXISTS rating_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_type TEXT NOT NULL CHECK (target_type IN ('song', 'release')),
+      target_id INTEGER NOT NULL,
+      author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      reply_to_comment_id INTEGER REFERENCES rating_comments(id) ON DELETE SET NULL,
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rating_comments_target ON rating_comments(owner_id, target_type, target_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS rating_reactions (
+      owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_type TEXT NOT NULL CHECK (target_type IN ('song', 'release')),
+      target_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      emoji TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (owner_id, target_type, target_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS comment_reactions (
+      comment_id INTEGER NOT NULL REFERENCES rating_comments(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      emoji TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (comment_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS direct_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      body TEXT NOT NULL DEFAULT '',
+      reply_to_message_id INTEGER REFERENCES direct_messages(id) ON DELETE SET NULL,
+      shared_rating_json TEXT,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      edited_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_dm_pair_created ON direct_messages(sender_id, recipient_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_dm_recipient_unread ON direct_messages(recipient_id, is_read, created_at);
+
+    CREATE TABLE IF NOT EXISTS message_reactions (
+      message_id INTEGER NOT NULL REFERENCES direct_messages(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      emoji TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (message_id, user_id)
+    );
   `);
+
+  // Migrate existing notifications table to include Stage 2/3 types and metadata_json
+  const notifDdl = await db.get<{ sql: string }>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notifications'"
+  );
+  if (notifDdl?.sql && !notifDdl.sql.includes('rating_comment')) {
+    await db.exec(`
+      CREATE TABLE notifications_v2 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        type TEXT NOT NULL CHECK (type IN (
+          'new_follower', 'became_friends',
+          'rating_comment', 'comment_reply', 'rating_reaction', 'comment_reaction',
+          'new_message', 'message_reaction'
+        )),
+        metadata_json TEXT,
+        is_read INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO notifications_v2 (id, recipient_id, actor_id, type, metadata_json, is_read, created_at)
+      SELECT id, recipient_id, actor_id, type, NULL, is_read, created_at FROM notifications;
+      DROP TABLE notifications;
+      ALTER TABLE notifications_v2 RENAME TO notifications;
+      CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_id, is_read, created_at);
+    `);
+  }
+
+  const songCols = await db.all<{ name: string }>('PRAGMA table_info(songs)');
+  const songColNames = new Set(songCols.map((c) => c.name));
+  if (!songColNames.has('youtube_id')) {
+    await db.exec('ALTER TABLE songs ADD COLUMN youtube_id TEXT;');
+  }
 
   // Migrate existing user_privacy_allowlist tables whose CHECK constraint lacked 'connections'
   const allowDdl = await db.get<{ sql: string }>(

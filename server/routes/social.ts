@@ -2,78 +2,24 @@ import express from 'express';
 import type { Db } from '../db.ts';
 import { requireAuth } from './auth.ts';
 import { decryptText, slugifyNickname } from '../services/security.ts';
+import {
+  buildReactionSummaries,
+  canViewerSeeOwnerRatings,
+  createAndPushNotification,
+  evaluateScopeAccess,
+  getRelationship,
+  parseVisibility,
+  pushSseEvent,
+  registerSseClient,
+  unregisterSseClient,
+  VALID_REACTION_SET,
+  type AllowlistScope,
+  type NotificationType,
+  type ReactionKey,
+} from '../services/socialHelpers.ts';
 import type { VisibilityMode } from '../types.ts';
 
 const VALID_VISIBILITIES = new Set<VisibilityMode>(['everyone', 'friends', 'selected', 'nobody']);
-
-function parseVisibility(raw: unknown, fallback: VisibilityMode): VisibilityMode {
-  return raw === 'everyone' || raw === 'friends' || raw === 'selected' || raw === 'nobody'
-    ? raw
-    : fallback;
-}
-
-interface Relationship {
-  iFollow: boolean;
-  followsMe: boolean;
-  isFriend: boolean;
-}
-
-type AllowlistScope = 'ratings' | 'notes' | 'connections';
-type NotificationType = 'new_follower' | 'became_friends';
-
-const sseClients = new Map<number, Set<express.Response>>();
-
-function pushSseEvent(userId: number, eventName: string, data: unknown): void {
-  const clients = sseClients.get(userId);
-  if (!clients || clients.size === 0) return;
-  const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const client of clients) {
-    try {
-      client.write(payload);
-    } catch {
-      // Closed client will clean up on 'close'
-    }
-  }
-}
-
-async function getRelationship(db: Db, viewerId: number, targetId: number): Promise<Relationship> {
-  if (viewerId === targetId) {
-    return { iFollow: false, followsMe: false, isFriend: false };
-  }
-  const rows = await db.all<{ follower_id: number; following_id: number }>(
-    `SELECT follower_id, following_id FROM user_follows
-     WHERE (follower_id = ? AND following_id = ?) OR (follower_id = ? AND following_id = ?)`,
-    [viewerId, targetId, targetId, viewerId]
-  );
-  const iFollow = rows.some(
-    (r) => Number(r.follower_id) === viewerId && Number(r.following_id) === targetId
-  );
-  const followsMe = rows.some(
-    (r) => Number(r.follower_id) === targetId && Number(r.following_id) === viewerId
-  );
-  return { iFollow, followsMe, isFriend: iFollow && followsMe };
-}
-
-async function evaluateScopeAccess(
-  db: Db,
-  ownerId: number,
-  viewerId: number,
-  mode: VisibilityMode,
-  scope: AllowlistScope,
-  isFriend: boolean
-): Promise<boolean> {
-  if (ownerId === viewerId) return true;
-  if (mode === 'everyone') return true;
-  if (mode === 'nobody') return false;
-  if (!isFriend) return false;
-  if (mode === 'friends') return true;
-  const hit = await db.get<{ viewer_id: number }>(
-    `SELECT viewer_id FROM user_privacy_allowlist
-     WHERE owner_id = ? AND viewer_id = ? AND scope = ?`,
-    [ownerId, viewerId, scope]
-  );
-  return Boolean(hit);
-}
 
 async function resolveTargetUser(db: Db, rawParam: unknown) {
   const rawStr = Array.isArray(rawParam) ? rawParam[0] : rawParam;
@@ -123,7 +69,7 @@ async function loadUserNotifications(db: Db, userId: number) {
     ),
     db.all<Record<string, unknown>>(
       `SELECT
-        n.id, n.type, n.is_read, n.created_at,
+        n.id, n.type, n.metadata_json, n.is_read, n.created_at,
         u.id AS actor_id, u.slug, u.display_name, u.avatar_url, u.bio, u.created_at AS actor_created_at,
         EXISTS(SELECT 1 FROM user_follows f1 WHERE f1.follower_id = ? AND f1.following_id = u.id) AS i_follow,
         EXISTS(SELECT 1 FROM user_follows f2 WHERE f2.follower_id = u.id AND f2.following_id = ?) AS follows_me
@@ -131,29 +77,40 @@ async function loadUserNotifications(db: Db, userId: number) {
        JOIN users u ON u.id = n.actor_id
        WHERE n.recipient_id = ?
        ORDER BY n.created_at DESC, n.id DESC
-       LIMIT 35`,
+       LIMIT 40`,
       [userId, userId, userId]
     ),
   ]);
 
   return {
     unreadCount: Number(unreadRow?.cnt || 0),
-    notifications: rows.map((r) => ({
-      id: Number(r.id),
-      type: (r.type === 'became_friends' ? 'became_friends' : 'new_follower') as NotificationType,
-      isRead: Boolean(Number(r.is_read || 0)),
-      createdAt: String(r.created_at),
-      actor: mapPublicUserCard({
-        id: r.actor_id,
-        slug: r.slug,
-        display_name: r.display_name,
-        avatar_url: r.avatar_url,
-        bio: r.bio,
-        i_follow: r.i_follow,
-        follows_me: r.follows_me,
-        created_at: r.actor_created_at,
-      }),
-    })),
+    notifications: rows.map((r) => {
+      let metadata: Record<string, unknown> | null = null;
+      if (r.metadata_json) {
+        try {
+          metadata = JSON.parse(String(r.metadata_json));
+        } catch {
+          metadata = null;
+        }
+      }
+      return {
+        id: Number(r.id),
+        type: String(r.type) as NotificationType,
+        metadata,
+        isRead: Boolean(Number(r.is_read || 0)),
+        createdAt: String(r.created_at),
+        actor: mapPublicUserCard({
+          id: r.actor_id,
+          slug: r.slug,
+          display_name: r.display_name,
+          avatar_url: r.avatar_url,
+          bio: r.bio,
+          i_follow: r.i_follow,
+          follows_me: r.follows_me,
+          created_at: r.actor_created_at,
+        }),
+      };
+    }),
   };
 }
 
@@ -176,12 +133,7 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
     req.socket?.setNoDelay?.(true);
     res.flushHeaders?.();
 
-    let set = sseClients.get(userId);
-    if (!set) {
-      set = new Set();
-      sseClients.set(userId, set);
-    }
-    set.add(res);
+    registerSseClient(userId, res);
 
     try {
       res.write(`event: connected\ndata: {"ok":true}\n\n`);
@@ -199,13 +151,7 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
 
     req.on('close', () => {
       clearInterval(heartbeat);
-      const current = sseClients.get(userId);
-      if (current) {
-        current.delete(res);
-        if (current.size === 0) {
-          sseClients.delete(userId);
-        }
-      }
+      unregisterSseClient(userId, res);
     });
   });
 
@@ -234,6 +180,16 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
     const unreadCount = Number(row?.cnt || 0);
     pushSseEvent(userId, 'unread_sync', { unreadCount });
     res.json({ ok: true, unreadCount });
+  });
+
+  router.delete('/notifications/read', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const userId = req.user!.id;
+    const del = await db.run(
+      `DELETE FROM notifications WHERE recipient_id = ? AND is_read = 1`,
+      [userId]
+    );
+    res.json({ ok: true, deletedCount: del.changes });
   });
 
   router.get('/overview', requireAuth, async (req, res) => {
@@ -379,37 +335,14 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
 
     if (ins.changes > 0) {
       const notifType: NotificationType = relationship.isFriend ? 'became_friends' : 'new_follower';
-      await db.run(
-        `DELETE FROM notifications WHERE recipient_id = ? AND actor_id = ? AND is_read = 0`,
-        [targetId, userId]
-      );
-      const notifIns = await db.run(
-        `INSERT INTO notifications (recipient_id, actor_id, type, is_read, created_at) VALUES (?, ?, ?, 0, ?)`,
-        [targetId, userId, notifType, nowIso]
-      );
-      const unreadRow = await db.get<{ cnt: number }>(
-        `SELECT COUNT(*) AS cnt FROM notifications WHERE recipient_id = ? AND is_read = 0`,
-        [targetId]
-      );
-      const actor = req.user!;
-      pushSseEvent(targetId, 'notification', {
-        unreadCount: Number(unreadRow?.cnt || 1),
-        notification: {
-          id: Number(notifIns.lastInsertRowid),
-          type: notifType,
-          isRead: false,
-          createdAt: nowIso,
-          actor: {
-            id: actor.id,
-            slug: actor.slug,
-            displayName: actor.displayName,
-            avatarUrl: actor.avatarUrl,
-            bio: actor.bio,
-            iFollow: relationship.followsMe,
-            followsMe: relationship.iFollow,
-            isFriend: relationship.isFriend,
-            createdAt: actor.createdAt,
-          },
+      await createAndPushNotification(db, {
+        recipientId: targetId,
+        actor: req.user!,
+        type: notifType,
+        relationship: {
+          iFollow: relationship.followsMe,
+          followsMe: relationship.iFollow,
+          isFriend: relationship.isFriend,
         },
       });
     }
@@ -693,17 +626,37 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
     ]);
 
     const bestBySongMap = new Map<number, { id: number; slug: string; title: string }[]>();
+    const songReactionMap = new Map<number, ReturnType<typeof buildReactionSummaries>>();
+    const songCommentCountMap = new Map<number, number>();
+    const releaseReactionMap = new Map<number, ReturnType<typeof buildReactionSummaries>>();
+    const releaseCommentCountMap = new Map<number, number>();
+
     if (canViewRatings && songRows.length > 0) {
       const sIds = songRows.map((s) => Number(s.id));
       const ph = sIds.map(() => '?').join(',');
-      const bestRows = await db.all<Record<string, unknown>>(
-        `SELECT rbt.song_id, r.id AS release_id, r.slug AS release_slug, r.title AS release_title
-         FROM release_best_tracks rbt
-         JOIN releases r ON r.id = rbt.release_id
-         WHERE rbt.user_id = ? AND rbt.song_id IN (${ph})
-         ORDER BY r.release_year ASC, r.id ASC`,
-        [targetId, ...sIds]
-      );
+      const [bestRows, songReactRows, songCommentRows] = await Promise.all([
+        db.all<Record<string, unknown>>(
+          `SELECT rbt.song_id, r.id AS release_id, r.slug AS release_slug, r.title AS release_title
+           FROM release_best_tracks rbt
+           JOIN releases r ON r.id = rbt.release_id
+           WHERE rbt.user_id = ? AND rbt.song_id IN (${ph})
+           ORDER BY r.release_year ASC, r.id ASC`,
+          [targetId, ...sIds]
+        ),
+        db.all<{ target_id: number; emoji: string; user_id: number }>(
+          `SELECT target_id, emoji, user_id
+           FROM rating_reactions
+           WHERE owner_id = ? AND target_type = 'song' AND target_id IN (${ph})`,
+          [targetId, ...sIds]
+        ),
+        db.all<{ target_id: number; cnt: number }>(
+          `SELECT target_id, COUNT(*) AS cnt
+           FROM rating_comments
+           WHERE owner_id = ? AND target_type = 'song' AND target_id IN (${ph})
+           GROUP BY target_id`,
+          [targetId, ...sIds]
+        ),
+      ]);
       for (const b of bestRows) {
         const sid = Number(b.song_id);
         if (!bestBySongMap.has(sid)) bestBySongMap.set(sid, []);
@@ -712,6 +665,50 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
           slug: String(b.release_slug),
           title: String(b.release_title),
         });
+      }
+      const groupedSongReacts = new Map<number, { emoji: string; user_id: number }[]>();
+      for (const r of songReactRows) {
+        const sid = Number(r.target_id);
+        if (!groupedSongReacts.has(sid)) groupedSongReacts.set(sid, []);
+        groupedSongReacts.get(sid)!.push({ emoji: String(r.emoji), user_id: Number(r.user_id) });
+      }
+      for (const [sid, list] of groupedSongReacts.entries()) {
+        songReactionMap.set(sid, buildReactionSummaries(list, viewerId));
+      }
+      for (const c of songCommentRows) {
+        songCommentCountMap.set(Number(c.target_id), Number(c.cnt || 0));
+      }
+    }
+
+    if (canViewRatings && releaseRows.length > 0) {
+      const rIds = releaseRows.map((r) => Number(r.id));
+      const ph = rIds.map(() => '?').join(',');
+      const [relReactRows, relCommentRows] = await Promise.all([
+        db.all<{ target_id: number; emoji: string; user_id: number }>(
+          `SELECT target_id, emoji, user_id
+           FROM rating_reactions
+           WHERE owner_id = ? AND target_type = 'release' AND target_id IN (${ph})`,
+          [targetId, ...rIds]
+        ),
+        db.all<{ target_id: number; cnt: number }>(
+          `SELECT target_id, COUNT(*) AS cnt
+           FROM rating_comments
+           WHERE owner_id = ? AND target_type = 'release' AND target_id IN (${ph})
+           GROUP BY target_id`,
+          [targetId, ...rIds]
+        ),
+      ]);
+      const groupedRelReacts = new Map<number, { emoji: string; user_id: number }[]>();
+      for (const r of relReactRows) {
+        const rid = Number(r.target_id);
+        if (!groupedRelReacts.has(rid)) groupedRelReacts.set(rid, []);
+        groupedRelReacts.get(rid)!.push({ emoji: String(r.emoji), user_id: Number(r.user_id) });
+      }
+      for (const [rid, list] of groupedRelReacts.entries()) {
+        releaseReactionMap.set(rid, buildReactionSummaries(list, viewerId));
+      }
+      for (const c of relCommentRows) {
+        releaseCommentCountMap.set(Number(c.target_id), Number(c.cnt || 0));
       }
     }
 
@@ -767,6 +764,8 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
         rating: canViewRatings && s.rating !== null ? Number(s.rating) : null,
         note: canViewNotes && s.note_enc ? decryptText(String(s.note_enc)) : null,
         best_of_releases: canViewRatings ? bestBySongMap.get(Number(s.id)) || [] : [],
+        reactions: canViewRatings ? songReactionMap.get(Number(s.id)) || [] : [],
+        commentCount: canViewRatings ? songCommentCountMap.get(Number(s.id)) || 0 : 0,
         updatedAt: String(s.rating_updated_at || s.note_updated_at || ''),
       })),
       ratedReleases: releaseRows.map((r) => ({
@@ -783,9 +782,458 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
         rating: canViewRatings && r.rating !== null ? Number(r.rating) : null,
         note: canViewNotes && r.note_enc ? decryptText(String(r.note_enc)) : null,
         best_song_title: canViewRatings && r.best_song_title ? String(r.best_song_title) : null,
+        reactions: canViewRatings ? releaseReactionMap.get(Number(r.id)) || [] : [],
+        commentCount: canViewRatings ? releaseCommentCountMap.get(Number(r.id)) || 0 : 0,
         updatedAt: String(r.rating_updated_at || r.note_updated_at || ''),
       })),
     });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage 2: Rating Comments, Replies & Apple-Emoji Reactions
+  // ---------------------------------------------------------------------------
+  async function loadRatingTargetMeta(
+    db: Db,
+    ownerId: number,
+    targetType: 'song' | 'release',
+    targetId: number
+  ): Promise<{ exists: boolean; title: string; ownerSlug: string }> {
+    const ownerRow = await db.get<{ slug: string }>('SELECT slug FROM users WHERE id = ?', [ownerId]);
+    if (targetType === 'song') {
+      const row = await db.get<{ title: string }>(
+        `SELECT s.title
+         FROM song_ratings sr
+         JOIN songs s ON s.id = sr.song_id
+         WHERE sr.user_id = ? AND sr.song_id = ? AND sr.rating IS NOT NULL`,
+        [ownerId, targetId]
+      );
+      return {
+        exists: Boolean(row),
+        title: row?.title || '',
+        ownerSlug: ownerRow?.slug || String(ownerId),
+      };
+    }
+    const row = await db.get<{ title: string }>(
+      `SELECT r.title
+       FROM release_ratings rr
+       JOIN releases r ON r.id = rr.release_id
+       WHERE rr.user_id = ? AND rr.release_id = ? AND rr.rating IS NOT NULL`,
+      [ownerId, targetId]
+    );
+    return {
+      exists: Boolean(row),
+      title: row?.title || '',
+      ownerSlug: ownerRow?.slug || String(ownerId),
+    };
+  }
+
+  async function hydrateCommentList(
+    db: Db,
+    ownerId: number,
+    targetType: 'song' | 'release',
+    targetId: number,
+    viewerId: number
+  ) {
+    const rows = await db.all<Record<string, unknown>>(
+      `SELECT
+        c.*,
+        u.slug AS author_slug, u.display_name AS author_name, u.avatar_url AS author_avatar,
+        rc.content AS reply_content, ru.display_name AS reply_author_name, ru.slug AS reply_author_slug
+       FROM rating_comments c
+       JOIN users u ON u.id = c.author_id
+       LEFT JOIN rating_comments rc ON rc.id = c.reply_to_comment_id
+       LEFT JOIN users ru ON ru.id = rc.author_id
+       WHERE c.owner_id = ? AND c.target_type = ? AND c.target_id = ?
+       ORDER BY c.created_at ASC, c.id ASC`,
+      [ownerId, targetType, targetId]
+    );
+
+    const cIds = rows.map((r) => Number(r.id));
+    const reactRows =
+      cIds.length > 0
+        ? await db.all<{ comment_id: number; emoji: string; user_id: number }>(
+            `SELECT comment_id, emoji, user_id
+             FROM comment_reactions
+             WHERE comment_id IN (${cIds.map(() => '?').join(',')})`,
+            cIds
+          )
+        : [];
+    const groupedReacts = new Map<number, { emoji: string; user_id: number }[]>();
+    for (const rr of reactRows) {
+      const cid = Number(rr.comment_id);
+      if (!groupedReacts.has(cid)) groupedReacts.set(cid, []);
+      groupedReacts.get(cid)!.push({ emoji: String(rr.emoji), user_id: Number(rr.user_id) });
+    }
+
+    return rows.map((r) => {
+      const cid = Number(r.id);
+      const created = String(r.created_at);
+      const updated = String(r.updated_at);
+      const replyId = r.reply_to_comment_id ? Number(r.reply_to_comment_id) : null;
+      return {
+        id: cid,
+        ownerId,
+        targetType,
+        targetId,
+        content: String(r.content),
+        createdAt: created,
+        updatedAt: updated,
+        edited: updated !== created,
+        isOwn: Number(r.author_id) === viewerId,
+        author: {
+          id: Number(r.author_id),
+          slug: r.author_slug ? String(r.author_slug) : slugifyNickname(String(r.author_name || '')),
+          displayName: String(r.author_name || ''),
+          avatarUrl: r.author_avatar ? String(r.author_avatar) : null,
+        },
+        replyTo:
+          replyId && r.reply_content
+            ? {
+                id: replyId,
+                authorName: String(r.reply_author_name || ''),
+                authorSlug: String(r.reply_author_slug || ''),
+                content: String(r.reply_content).slice(0, 140),
+              }
+            : null,
+        reactions: buildReactionSummaries(groupedReacts.get(cid) || [], viewerId),
+      };
+    });
+  }
+
+  router.get('/ratings/:ownerId/:targetType/:targetId/interactions', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user!.id;
+    const ownerId = Number(req.params.ownerId);
+    const targetType = req.params.targetType === 'release' ? 'release' : req.params.targetType === 'song' ? 'song' : null;
+    const targetId = Number(req.params.targetId);
+
+    if (!Number.isInteger(ownerId) || ownerId <= 0 || !targetType || !Number.isInteger(targetId) || targetId <= 0) {
+      res.status(400).json({ error: 'Некоректні параметри оцінки.' });
+      return;
+    }
+
+    const allowed = await canViewerSeeOwnerRatings(db, ownerId, viewerId);
+    if (!allowed) {
+      res.status(403).json({ error: 'Доступ до цієї оцінки обмежено налаштуваннями приватності.' });
+      return;
+    }
+
+    const [reactRows, comments] = await Promise.all([
+      db.all<{ emoji: string; user_id: number }>(
+        `SELECT emoji, user_id
+         FROM rating_reactions
+         WHERE owner_id = ? AND target_type = ? AND target_id = ?`,
+        [ownerId, targetType, targetId]
+      ),
+      hydrateCommentList(db, ownerId, targetType, targetId, viewerId),
+    ]);
+
+    res.json({
+      reactions: buildReactionSummaries(reactRows, viewerId),
+      comments,
+    });
+  });
+
+  router.put('/ratings/:ownerId/:targetType/:targetId/reaction', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user!.id;
+    const ownerId = Number(req.params.ownerId);
+    const targetType = req.params.targetType === 'release' ? 'release' : req.params.targetType === 'song' ? 'song' : null;
+    const targetId = Number(req.params.targetId);
+    const rawEmoji = req.body?.emoji;
+
+    if (!Number.isInteger(ownerId) || ownerId <= 0 || !targetType || !Number.isInteger(targetId) || targetId <= 0) {
+      res.status(400).json({ error: 'Некоректні параметри оцінки.' });
+      return;
+    }
+    if (rawEmoji !== null && rawEmoji !== undefined && !VALID_REACTION_SET.has(String(rawEmoji))) {
+      res.status(400).json({ error: 'Непідтримувана реакція.' });
+      return;
+    }
+
+    const allowed = await canViewerSeeOwnerRatings(db, ownerId, viewerId);
+    if (!allowed) {
+      res.status(403).json({ error: 'Доступ до цієї оцінки обмежено налаштуваннями приватності.' });
+      return;
+    }
+
+    const meta = await loadRatingTargetMeta(db, ownerId, targetType, targetId);
+    if (!meta.exists) {
+      res.status(404).json({ error: 'Оцінку не знайдено.' });
+      return;
+    }
+
+    if (!rawEmoji) {
+      await db.run(
+        `DELETE FROM rating_reactions
+         WHERE owner_id = ? AND target_type = ? AND target_id = ? AND user_id = ?`,
+        [ownerId, targetType, targetId, viewerId]
+      );
+    } else {
+      const emoji = String(rawEmoji) as ReactionKey;
+      const nowIso = new Date().toISOString();
+      await db.run(
+        `INSERT INTO rating_reactions (owner_id, target_type, target_id, user_id, emoji, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(owner_id, target_type, target_id, user_id)
+         DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at`,
+        [ownerId, targetType, targetId, viewerId, emoji, nowIso]
+      );
+
+      await createAndPushNotification(db, {
+        recipientId: ownerId,
+        actor: req.user!,
+        type: 'rating_reaction',
+        metadata: {
+          ownerId,
+          ownerSlug: meta.ownerSlug,
+          targetType,
+          targetId,
+          targetTitle: meta.title,
+          emoji,
+        },
+      });
+    }
+
+    const rows = await db.all<{ emoji: string; user_id: number }>(
+      `SELECT emoji, user_id FROM rating_reactions
+       WHERE owner_id = ? AND target_type = ? AND target_id = ?`,
+      [ownerId, targetType, targetId]
+    );
+
+    res.json({ ok: true, reactions: buildReactionSummaries(rows, viewerId) });
+  });
+
+  router.post('/ratings/:ownerId/:targetType/:targetId/comments', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user!.id;
+    const ownerId = Number(req.params.ownerId);
+    const targetType = req.params.targetType === 'release' ? 'release' : req.params.targetType === 'song' ? 'song' : null;
+    const targetId = Number(req.params.targetId);
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    const replyToId = req.body?.replyToCommentId ? Number(req.body.replyToCommentId) : null;
+
+    if (!Number.isInteger(ownerId) || ownerId <= 0 || !targetType || !Number.isInteger(targetId) || targetId <= 0) {
+      res.status(400).json({ error: 'Некоректні параметри оцінки.' });
+      return;
+    }
+    if (!content || content.length > 1000) {
+      res.status(400).json({ error: 'Коментар повинен містити від 1 до 1000 символів.' });
+      return;
+    }
+
+    const allowed = await canViewerSeeOwnerRatings(db, ownerId, viewerId);
+    if (!allowed) {
+      res.status(403).json({ error: 'Доступ до цієї оцінки обмежено налаштуваннями приватності.' });
+      return;
+    }
+
+    const meta = await loadRatingTargetMeta(db, ownerId, targetType, targetId);
+    if (!meta.exists) {
+      res.status(404).json({ error: 'Оцінку не знайдено.' });
+      return;
+    }
+
+    let validReplyAuthorId: number | null = null;
+    if (replyToId) {
+      const parentComment = await db.get<{ id: number; author_id: number }>(
+        `SELECT id, author_id FROM rating_comments
+         WHERE id = ? AND owner_id = ? AND target_type = ? AND target_id = ?`,
+        [replyToId, ownerId, targetType, targetId]
+      );
+      if (!parentComment) {
+        res.status(400).json({ error: 'Батьківський коментар для відповіді не знайдено.' });
+        return;
+      }
+      validReplyAuthorId = Number(parentComment.author_id);
+    }
+
+    const nowIso = new Date().toISOString();
+    const ins = await db.run(
+      `INSERT INTO rating_comments (
+        owner_id, target_type, target_id, author_id, reply_to_comment_id, content, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [ownerId, targetType, targetId, viewerId, replyToId || null, content, nowIso, nowIso]
+    );
+    const newId = Number(ins.lastInsertRowid);
+
+    const list = await hydrateCommentList(db, ownerId, targetType, targetId, viewerId);
+    const createdComment = list.find((c) => c.id === newId)!;
+
+    await createAndPushNotification(db, {
+      recipientId: ownerId,
+      actor: req.user!,
+      type: 'rating_comment',
+      metadata: {
+        ownerId,
+        ownerSlug: meta.ownerSlug,
+        targetType,
+        targetId,
+        targetTitle: meta.title,
+        preview: content.slice(0, 90),
+      },
+    });
+
+    if (validReplyAuthorId && validReplyAuthorId !== ownerId) {
+      await createAndPushNotification(db, {
+        recipientId: validReplyAuthorId,
+        actor: req.user!,
+        type: 'comment_reply',
+        metadata: {
+          ownerId,
+          ownerSlug: meta.ownerSlug,
+          targetType,
+          targetId,
+          targetTitle: meta.title,
+          preview: content.slice(0, 90),
+        },
+      });
+    }
+
+    res.status(201).json({ ok: true, comment: createdComment });
+  });
+
+  router.put('/comments/:commentId', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user!.id;
+    const commentId = Number(req.params.commentId);
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+
+    if (!Number.isInteger(commentId) || commentId <= 0 || !content || content.length > 1000) {
+      res.status(400).json({ error: 'Некоректний текст коментаря.' });
+      return;
+    }
+
+    const existing = await db.get<{
+      id: number;
+      owner_id: number;
+      target_type: 'song' | 'release';
+      target_id: number;
+      author_id: number;
+    }>(`SELECT id, owner_id, target_type, target_id, author_id FROM rating_comments WHERE id = ?`, [
+      commentId,
+    ]);
+    if (!existing) {
+      res.status(404).json({ error: 'Коментар не знайдено.' });
+      return;
+    }
+    if (Number(existing.author_id) !== viewerId) {
+      res.status(403).json({ error: 'Можна редагувати лише власні коментарі.' });
+      return;
+    }
+
+    await db.run(`UPDATE rating_comments SET content = ?, updated_at = ? WHERE id = ?`, [
+      content,
+      new Date().toISOString(),
+      commentId,
+    ]);
+
+    const list = await hydrateCommentList(
+      db,
+      Number(existing.owner_id),
+      existing.target_type,
+      Number(existing.target_id),
+      viewerId
+    );
+    const updated = list.find((c) => c.id === commentId)!;
+    res.json({ ok: true, comment: updated });
+  });
+
+  router.delete('/comments/:commentId', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user!.id;
+    const commentId = Number(req.params.commentId);
+
+    const existing = await db.get<{ id: number; author_id: number }>(
+      `SELECT id, author_id FROM rating_comments WHERE id = ?`,
+      [commentId]
+    );
+    if (!existing) {
+      res.status(404).json({ error: 'Коментар не знайдено.' });
+      return;
+    }
+    if (Number(existing.author_id) !== viewerId) {
+      res.status(403).json({ error: 'Можна видаляти лише власні коментарі.' });
+      return;
+    }
+
+    await db.run(`DELETE FROM rating_comments WHERE id = ?`, [commentId]);
+    res.json({ ok: true });
+  });
+
+  router.put('/comments/:commentId/reaction', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user!.id;
+    const commentId = Number(req.params.commentId);
+    const rawEmoji = req.body?.emoji;
+
+    if (rawEmoji !== null && rawEmoji !== undefined && !VALID_REACTION_SET.has(String(rawEmoji))) {
+      res.status(400).json({ error: 'Непідтримувана реакція.' });
+      return;
+    }
+
+    const comment = await db.get<{
+      id: number;
+      owner_id: number;
+      target_type: 'song' | 'release';
+      target_id: number;
+      author_id: number;
+      content: string;
+    }>(
+      `SELECT id, owner_id, target_type, target_id, author_id, content
+       FROM rating_comments WHERE id = ?`,
+      [commentId]
+    );
+    if (!comment) {
+      res.status(404).json({ error: 'Коментар не знайдено.' });
+      return;
+    }
+
+    const allowed = await canViewerSeeOwnerRatings(db, Number(comment.owner_id), viewerId);
+    if (!allowed) {
+      res.status(403).json({ error: 'Доступ обмежено налаштуваннями приватності.' });
+      return;
+    }
+
+    if (!rawEmoji) {
+      await db.run(`DELETE FROM comment_reactions WHERE comment_id = ? AND user_id = ?`, [
+        commentId,
+        viewerId,
+      ]);
+    } else {
+      const emoji = String(rawEmoji) as ReactionKey;
+      const nowIso = new Date().toISOString();
+      await db.run(
+        `INSERT INTO comment_reactions (comment_id, user_id, emoji, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(comment_id, user_id)
+         DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at`,
+        [commentId, viewerId, emoji, nowIso]
+      );
+
+      const ownerRow = await db.get<{ slug: string }>('SELECT slug FROM users WHERE id = ?', [
+        Number(comment.owner_id),
+      ]);
+      await createAndPushNotification(db, {
+        recipientId: Number(comment.author_id),
+        actor: req.user!,
+        type: 'comment_reaction',
+        metadata: {
+          ownerId: Number(comment.owner_id),
+          ownerSlug: ownerRow?.slug || String(comment.owner_id),
+          targetType: comment.target_type,
+          targetId: Number(comment.target_id),
+          emoji,
+          preview: comment.content.slice(0, 80),
+        },
+      });
+    }
+
+    const rows = await db.all<{ emoji: string; user_id: number }>(
+      `SELECT emoji, user_id FROM comment_reactions WHERE comment_id = ?`,
+      [commentId]
+    );
+    res.json({ ok: true, reactions: buildReactionSummaries(rows, viewerId) });
   });
 
   return router;

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
-import { ChevronDown, ChevronUp, Clock, Disc3, GripVertical, Loader2, Trophy } from 'lucide-react';
+import { ChevronDown, ChevronUp, Clock, Disc3, GripVertical, Link2, Loader2, Pause, Play, Trophy, Users, Youtube } from 'lucide-react';
 import { api, formatDuration } from '../api';
+import { usePlayer } from '../context/PlayerContext';
 import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS } from '../i18n/translations';
 import { CATEGORY_META, type Song } from '../types';
@@ -50,6 +51,17 @@ export function SongRow({
   onDragEndRow,
 }: SongRowProps) {
   const { lang, t } = usePreferences();
+  const {
+    playerMode,
+    currentTrack,
+    activeSource,
+    isPlaying,
+    loadingTrackId,
+    spotifyPremiumReady,
+    getEffectiveYoutubeId,
+    playSong,
+    openManualYoutubeEditor,
+  } = usePlayer();
   const catMeta = CATEGORY_META[song.category] || CATEGORY_META.Other;
   const showReorderControls = Boolean(canMoveUp || canMoveDown);
   const otherBestBadges = (song.best_of_releases || []).filter(
@@ -232,18 +244,134 @@ export function SongRow({
                 )}
               </div>
             )}
+
+            {song.friend_ratings && song.friend_ratings.length > 0 && (
+              <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+                <Users className="w-3 h-3 text-[#6b7280] shrink-0" />
+                {song.friend_ratings.slice(0, 3).map((fr) => (
+                  <Link
+                    key={fr.userId}
+                    to={`/users/${fr.slug}?tab=songs&q=${encodeURIComponent(song.title)}`}
+                    title={t.friendRatedTitle(fr.displayName, fr.rating)}
+                    className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-0.5 rounded-full bg-white/[0.04] hover:bg-[#e09f5a]/15 border border-white/10 hover:border-[#e09f5a]/40 text-[10px] transition-colors max-w-[155px]"
+                  >
+                    {fr.avatarUrl ? (
+                      <img
+                        src={fr.avatarUrl}
+                        alt={fr.displayName}
+                        className="w-4 h-4 rounded-full object-cover shrink-0"
+                      />
+                    ) : (
+                      <span className="w-4 h-4 rounded-full bg-[#d95d4e]/25 text-[#e09f5a] text-[9px] font-bold flex items-center justify-center uppercase shrink-0">
+                        {fr.displayName.slice(0, 1)}
+                      </span>
+                    )}
+                    <span className="text-[#d1d5db] truncate">@{fr.slug || fr.displayName}</span>
+                    <span className="font-mono-num font-bold text-[#e09f5a] shrink-0">
+                      {fr.rating}
+                    </span>
+                  </Link>
+                ))}
+                {song.friend_ratings.length > 3 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-white/[0.04] border border-white/10 text-[10px] font-mono-num text-[#9ca3af]">
+                    {t.friendsMoreCount(song.friend_ratings.length - 3)}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
         <div className="lg:col-span-4 min-w-0">
-          <SpotifyEmbed
-            spotifyId={song.spotify_id}
-            spotifyUrl={song.spotify_url}
-            type="track"
-            title={song.title}
-            verificationNote={song.verification_note}
-            height={80}
-          />
+          {playerMode === 'youtube' || spotifyPremiumReady ? (
+            (() => {
+              const isCurrent = currentTrack?.id === song.id;
+              const isThisPlaying = isCurrent && isPlaying;
+              const isThisLoading = loadingTrackId === song.id;
+              const ytId = getEffectiveYoutubeId(song);
+              const isSpotifySdkMode = playerMode === 'spotify' && spotifyPremiumReady;
+
+              return (
+                <div className="h-[64px] px-3 rounded-xl bg-[#0b0c10]/85 border border-white/[0.08] flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => void playSong(song)}
+                      disabled={isThisLoading}
+                      aria-label={`${isThisPlaying ? t.playerPauseBtn : t.playerPlayBtn} ${song.title}`}
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-95 disabled:opacity-50 ${
+                        isSpotifySdkMode
+                          ? 'bg-[#1DB954] hover:bg-[#1aa34a] text-[#0b0c10]'
+                          : isThisPlaying
+                            ? 'bg-[#e09f5a] hover:bg-[#d18f49] text-[#0b0c10]'
+                            : 'bg-[#ef4444]/20 hover:bg-[#ef4444]/30 text-[#f87171] border border-[#ef4444]/40'
+                      }`}
+                    >
+                      {isThisLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : isThisPlaying ? (
+                        <Pause className="w-4 h-4 fill-current" />
+                      ) : (
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      )}
+                    </button>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#f3efe6] truncate">
+                        {isSpotifySdkMode ? (
+                          <Disc3 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
+                        ) : (
+                          <Youtube className="w-3.5 h-3.5 text-[#f87171] shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {isThisLoading
+                            ? t.playerSearchingYt
+                            : isSpotifySdkMode
+                              ? t.playerSourceSpotifySdk
+                              : ytId
+                                ? `${t.playerModeYoutube} (${ytId})`
+                                : t.playerPlayBtn}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#9ca3af] truncate">
+                        {isSpotifySdkMode
+                          ? t.spotifyOauthPremiumBadge
+                          : isCurrent && activeSource === 'youtube'
+                            ? t.playerSourceYoutube
+                            : song.title}
+                      </div>
+                    </div>
+                  </div>
+
+                  {playerMode === 'youtube' && (
+                    <Tooltip content={t.playerEditYtLink}>
+                      <button
+                        type="button"
+                        onClick={() => openManualYoutubeEditor(song)}
+                        aria-label={`${t.playerEditYtLink} ${song.title}`}
+                        className={`p-2 rounded-lg border transition-colors shrink-0 cursor-pointer ${
+                          ytId
+                            ? 'bg-white/[0.04] hover:bg-white/[0.1] border-white/10 text-[#9ca3af] hover:text-[#e09f5a]'
+                            : 'bg-[#e09f5a]/10 hover:bg-[#e09f5a]/20 border-[#e09f5a]/30 text-[#e09f5a]'
+                        }`}
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
+              );
+            })()
+          ) : (
+            <SpotifyEmbed
+              spotifyId={song.spotify_id}
+              spotifyUrl={song.spotify_url}
+              type="track"
+              title={song.title}
+              verificationNote={song.verification_note}
+              height={80}
+            />
+          )}
         </div>
 
         <div className="lg:col-span-4 min-w-0">

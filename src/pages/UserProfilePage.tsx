@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Check,
   Copy,
@@ -23,11 +23,13 @@ import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS } from '../i18n/translations';
 import type { Category, PublicUserCard, PublicUserProfileResponse } from '../types';
+import { RatingInteractions } from '../components/RatingInteractions';
 
 type ProfileTab = 'songs' | 'releases' | 'friends' | 'followers' | 'following';
 
 export function UserProfilePage() {
   const { idOrSlug } = useParams();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const { t, lang } = usePreferences();
 
@@ -57,8 +59,17 @@ export function UserProfilePage() {
         setData(res);
         setError(null);
         if (resetTabIfLocked) {
+          const tabParam = searchParams.get('tab');
           if (!res.canViewRatings && !res.canViewNotes && res.canViewConnections) {
             setTab('friends');
+          } else if (
+            tabParam === 'songs' ||
+            tabParam === 'releases' ||
+            tabParam === 'friends' ||
+            tabParam === 'followers' ||
+            tabParam === 'following'
+          ) {
+            setTab(tabParam);
           } else {
             setTab('songs');
           }
@@ -69,15 +80,15 @@ export function UserProfilePage() {
         setLoading(false);
       }
     },
-    [idOrSlug, t.errorText]
+    [idOrSlug, searchParams, t.errorText]
   );
 
   useEffect(() => {
     setArtistFilter('all');
-    setQ('');
+    setQ(searchParams.get('q') || '');
     setConnFilter('');
     void loadProfile(true);
-  }, [idOrSlug, loadProfile]);
+  }, [idOrSlug, searchParams, loadProfile]);
 
   useEffect(() => {
     const onSocialUpdated = () => {
@@ -418,31 +429,42 @@ export function UserProfilePage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={followBusy}
-          onClick={() => void handleFollowToggle()}
-          className={`w-full sm:w-auto justify-center h-10 px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ${
-            relationship.iFollow
-              ? 'bg-white/[0.05] hover:bg-[#d95d4e]/20 text-[#f3efe6] hover:text-[#e87c6f] border-white/15'
-              : 'bg-[#d95d4e] hover:bg-[#c84d3e] text-white border-transparent'
-          }`}
-        >
-          {followBusy ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : relationship.iFollow ? (
-            <UserMinus className="w-4 h-4" />
-          ) : (
-            <UserPlus className="w-4 h-4" />
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+          {relationship.isFriend && (
+            <Link
+              to={`/messages?user=${profile.id}`}
+              className="w-full sm:w-auto justify-center h-10 px-4 rounded-xl bg-[#5fb38e]/15 hover:bg-[#5fb38e]/25 text-[#5fb38e] border border-[#5fb38e]/35 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>{t.chatSendMessageToUser}</span>
+            </Link>
           )}
-          <span>
-            {relationship.iFollow
-              ? t.unfollowBtn
-              : relationship.followsMe
-              ? t.followBackBtn
-              : t.followBtn}
-          </span>
-        </button>
+          <button
+            type="button"
+            disabled={followBusy}
+            onClick={() => void handleFollowToggle()}
+            className={`w-full sm:w-auto justify-center h-10 px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ${
+              relationship.iFollow
+                ? 'bg-white/[0.05] hover:bg-[#d95d4e]/20 text-[#f3efe6] hover:text-[#e87c6f] border-white/15'
+                : 'bg-[#d95d4e] hover:bg-[#c84d3e] text-white border-transparent'
+            }`}
+          >
+            {followBusy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : relationship.iFollow ? (
+              <UserMinus className="w-4 h-4" />
+            ) : (
+              <UserPlus className="w-4 h-4" />
+            )}
+            <span>
+              {relationship.iFollow
+                ? t.unfollowBtn
+                : relationship.followsMe
+                ? t.followBackBtn
+                : t.followBtn}
+            </span>
+          </button>
+        </div>
       </section>
 
       {/* Unified Profile Tabs */}
@@ -645,6 +667,16 @@ export function UserProfilePage() {
                       <span>{song.note}</span>
                     </div>
                   )}
+
+                  {canViewRatings && song.rating !== null && (
+                    <RatingInteractions
+                      ownerId={profile.id}
+                      targetType="song"
+                      targetId={song.id}
+                      initialReactions={song.reactions || []}
+                      initialCommentCount={song.commentCount || 0}
+                    />
+                  )}
                 </div>
               ))}
             </div>
@@ -704,6 +736,16 @@ export function UserProfilePage() {
                       <MessageSquare className="w-3.5 h-3.5 text-[#e09f5a] mt-0.5 shrink-0" />
                       <span>{rel.note}</span>
                     </div>
+                  )}
+
+                  {canViewRatings && rel.rating !== null && (
+                    <RatingInteractions
+                      ownerId={profile.id}
+                      targetType="release"
+                      targetId={rel.id}
+                      initialReactions={rel.reactions || []}
+                      initialCommentCount={rel.commentCount || 0}
+                    />
                   )}
                 </div>
               ))}

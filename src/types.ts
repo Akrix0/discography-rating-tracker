@@ -173,6 +173,14 @@ export interface BestReleaseBadge {
   title: string;
 }
 
+export interface FriendSongRating {
+  userId: number;
+  slug: string;
+  displayName: string;
+  avatarUrl: string | null;
+  rating: number;
+}
+
 export interface LinkedReleaseSummary {
   id: number;
   slug: string;
@@ -207,6 +215,7 @@ export interface Song {
   cover_url: string | null;
   spotify_id: string | null;
   spotify_url: string | null;
+  youtube_id?: string | null;
   is_explicit: boolean;
   is_verified: boolean;
   verification_note: string | null;
@@ -218,6 +227,7 @@ export interface Song {
   note_updated_at: string | null;
   releases: LinkedReleaseSummary[];
   best_of_releases: BestReleaseBadge[];
+  friend_ratings?: FriendSongRating[];
 }
 
 export interface Release {
@@ -412,9 +422,78 @@ export interface SocialOverviewResponse {
   privacy: PrivacySettings;
 }
 
+export type ReactionKey =
+  | 'heart'
+  | 'fire'
+  | 'thumbs_up'
+  | 'laugh'
+  | 'mind_blown'
+  | 'broken_heart';
+
+export interface ReactionSummary {
+  emoji: ReactionKey;
+  count: number;
+  reacted: boolean;
+}
+
+export interface RatingCommentAuthor {
+  id: number;
+  slug: string;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
+export interface RatingCommentReplySnippet {
+  id: number;
+  authorName: string;
+  authorSlug: string;
+  content: string;
+}
+
+export interface RatingCommentDTO {
+  id: number;
+  ownerId: number;
+  targetType: 'song' | 'release';
+  targetId: number;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  edited: boolean;
+  isOwn: boolean;
+  author: RatingCommentAuthor;
+  replyTo: RatingCommentReplySnippet | null;
+  reactions: ReactionSummary[];
+}
+
+export interface RatingInteractionsResponse {
+  reactions: ReactionSummary[];
+  comments: RatingCommentDTO[];
+}
+
+export type NotificationType =
+  | 'new_follower'
+  | 'became_friends'
+  | 'rating_comment'
+  | 'comment_reply'
+  | 'rating_reaction'
+  | 'comment_reaction'
+  | 'new_message'
+  | 'message_reaction';
+
 export interface NotificationItem {
   id: number;
-  type: 'new_follower' | 'became_friends';
+  type: NotificationType;
+  metadata?: {
+    ownerId?: number;
+    ownerSlug?: string;
+    targetType?: 'song' | 'release';
+    targetId?: number;
+    targetTitle?: string;
+    emoji?: ReactionKey;
+    preview?: string;
+    peerId?: number;
+    messageId?: number;
+  } | null;
   isRead: boolean;
   createdAt: string;
   actor: PublicUserCard;
@@ -439,6 +518,8 @@ export interface PublicRatedSong {
   rating: number | null;
   note: string | null;
   best_of_releases: BestReleaseBadge[];
+  reactions?: ReactionSummary[];
+  commentCount?: number;
   updatedAt: string;
 }
 
@@ -456,6 +537,8 @@ export interface PublicRatedRelease {
   rating: number | null;
   note: string | null;
   best_song_title: string | null;
+  reactions?: ReactionSummary[];
+  commentCount?: number;
   updatedAt: string;
 }
 
@@ -500,4 +583,133 @@ export interface PublicUserProfileResponse {
   }[];
   ratedSongs: PublicRatedSong[];
   ratedReleases: PublicRatedRelease[];
+}
+
+export type SearchFilterTab = 'all' | 'users' | 'songs' | 'releases' | 'artists';
+
+export interface SearchArtistItem {
+  id: number;
+  slug: string;
+  name: string;
+  image_url: string | null;
+  totalReleases: number;
+  totalSongs: number;
+  ratedSongs: number;
+}
+
+export interface SearchReleaseItem {
+  id: number;
+  slug: string;
+  title: string;
+  artist_id: number;
+  artist_name: string;
+  artist_slug: string;
+  category: Category;
+  release_type: ReleaseType;
+  release_year: number | null;
+  cover_url: string | null;
+  track_count: number;
+  rating: number | null;
+  is_hidden: boolean;
+}
+
+export interface SearchSongItem {
+  id: number;
+  title: string;
+  version_tag: string | null;
+  category: Category;
+  artist_id: number;
+  artist_name: string;
+  artist_slug: string;
+  primary_release_id: number | null;
+  primary_release_slug: string | null;
+  primary_release_title: string | null;
+  cover_url: string | null;
+  duration_ms: number | null;
+  rating: number | null;
+}
+
+export interface GlobalSearchResponse {
+  query: string;
+  type: SearchFilterTab;
+  users: PublicUserCard[];
+  artists: SearchArtistItem[];
+  releases: SearchReleaseItem[];
+  songs: SearchSongItem[];
+  counts: {
+    users: number;
+    artists: number;
+    releases: number;
+    songs: number;
+  };
+}
+
+export interface SharedRatingSnapshot {
+  ownerId: number;
+  ownerSlug: string;
+  ownerName: string;
+  targetType: 'song' | 'release';
+  targetId: number;
+  title: string;
+  artistName: string;
+  coverUrl: string | null;
+  rating: number;
+  note: string | null;
+  releaseSlug: string | null;
+}
+
+export interface DirectMessageReplySnippet {
+  id: number;
+  senderId: number;
+  senderName: string;
+  body: string;
+  sharedRatingTitle: string | null;
+}
+
+export interface DirectMessageDTO {
+  id: number;
+  senderId: number;
+  recipientId: number;
+  body: string;
+  sharedRating: SharedRatingSnapshot | null;
+  replyTo: DirectMessageReplySnippet | null;
+  isRead: boolean;
+  isOwn: boolean;
+  editedAt: string | null;
+  createdAt: string;
+  reactions: ReactionSummary[];
+}
+
+export interface ConversationPeer {
+  id: number;
+  slug: string;
+  displayName: string;
+  avatarUrl: string | null;
+  bio: string;
+  online: boolean;
+  lastSeenAt: string | null;
+}
+
+export interface ConversationSummaryDTO {
+  peer: ConversationPeer;
+  unreadCount: number;
+  lastMessage: {
+    id: number;
+    senderId: number;
+    body: string;
+    sharedRatingTitle: string | null;
+    isRead: boolean;
+    createdAt: string;
+  } | null;
+}
+
+export type PlayerMode = 'youtube' | 'spotify';
+
+export interface SpotifyOAuthStatus {
+  configured: boolean;
+  connected: boolean;
+  isPremium: boolean;
+  product: string | null;
+  displayName: string | null;
+  redirectUri: string;
 }

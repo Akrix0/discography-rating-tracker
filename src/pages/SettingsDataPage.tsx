@@ -13,6 +13,7 @@ import {
 import { api } from '../api';
 import { useArtist } from '../context/ArtistContext';
 import { useAuth } from '../context/AuthContext';
+import { usePlayer } from '../context/PlayerContext';
 import { usePreferences } from '../context/PreferencesContext';
 
 const SAMPLE_CSV = `release_title,release_category,release_type,release_date,release_spotify_url,song_title,version_tag,duration_ms,song_spotify_url
@@ -42,7 +43,9 @@ const SAMPLE_JSON = JSON.stringify(
 export function SettingsDataPage() {
   const { artists, selectedArtistId, refreshArtists } = useArtist();
   const { user, refreshMe } = useAuth();
+  const { spotifyStatus, refreshSpotifyStatus } = usePlayer();
   const { t, lang } = usePreferences();
+  const [disconnectingOauth, setDisconnectingOauth] = useState(false);
   const [targetArtistId, setTargetArtistId] = useState<number>(
     selectedArtistId || artists[0]?.id || 1
   );
@@ -409,6 +412,77 @@ export function SettingsDataPage() {
               <AlertCircle className="w-4 h-4 shrink-0" />
             )}
             <span>{spotifyMsg.text}</span>
+          </div>
+        )}
+      </section>
+
+      {/* Spotify Web Playback SDK (OAuth User Login) */}
+      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-5 h-5 text-[#1DB954] shrink-0" />
+            <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
+              {t.spotifyOauthTitle}
+            </h2>
+          </div>
+
+          {spotifyStatus?.connected && (
+            <span
+              className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                spotifyStatus.isPremium
+                  ? 'bg-[#1DB954]/15 text-[#1DB954] border-[#1DB954]/35'
+                  : 'bg-[#e09f5a]/15 text-[#e09f5a] border-[#e09f5a]/35'
+              }`}
+            >
+              {spotifyStatus.isPremium ? t.spotifyOauthPremiumBadge : t.spotifyOauthFreeBadge}
+            </span>
+          )}
+        </div>
+
+        <p className="text-sm text-[#9ca3af] leading-relaxed">{t.spotifyOauthDesc}</p>
+
+        <div className="rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-3 space-y-1">
+          <div className="text-xs text-[#9ca3af]">{t.spotifyOauthRedirectLabel}</div>
+          <code className="block text-xs text-[#e09f5a] break-all select-all">
+            {spotifyStatus?.redirectUri || `${window.location.origin}/api/player/spotify/callback`}
+          </code>
+        </div>
+
+        {!spotifyStatus?.configured && !hasSpotifyApi ? (
+          <p className="text-xs text-[#e09f5a]">{t.spotifyOauthNeedKeys}</p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            {spotifyStatus?.connected ? (
+              <>
+                <span className="text-xs text-[#d1d5db]">
+                  {t.spotifyOauthConnectedBadge}: <strong>{spotifyStatus.displayName || 'Spotify'}</strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={disconnectingOauth}
+                  onClick={async () => {
+                    setDisconnectingOauth(true);
+                    try {
+                      await api.disconnectSpotifyOAuth();
+                      await refreshSpotifyStatus();
+                    } finally {
+                      setDisconnectingOauth(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-[#f3efe6] inline-flex items-center gap-2"
+                >
+                  {disconnectingOauth && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{t.spotifyOauthDisconnectBtn}</span>
+                </button>
+              </>
+            ) : (
+              <a
+                href="/api/player/spotify/connect"
+                className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#1DB954] hover:bg-[#1aa34a] text-[#0b0c10] text-sm font-bold inline-flex items-center gap-2 transition-colors"
+              >
+                <span>{t.spotifyOauthConnectBtn}</span>
+              </a>
+            )}
           </div>
         )}
       </section>

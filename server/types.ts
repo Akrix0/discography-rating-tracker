@@ -110,6 +110,14 @@ export interface BestReleaseBadge {
   title: string;
 }
 
+export interface FriendSongRating {
+  userId: number;
+  slug: string;
+  displayName: string;
+  avatarUrl: string | null;
+  rating: number;
+}
+
 export interface LinkedReleaseSummary {
   id: number;
   slug: string;
@@ -144,6 +152,7 @@ export interface SongDTO {
   cover_url: string | null;
   spotify_id: string | null;
   spotify_url: string | null;
+  youtube_id?: string | null;
   is_explicit: boolean;
   is_verified: boolean;
   verification_note: string | null;
@@ -155,6 +164,7 @@ export interface SongDTO {
   note_updated_at: string | null;
   releases: LinkedReleaseSummary[];
   best_of_releases: BestReleaseBadge[];
+  friend_ratings?: FriendSongRating[];
 }
 
 export interface ReleaseDTO {

@@ -23,9 +23,11 @@ import { usePreferences } from '../context/PreferencesContext';
 import type {
   PrivacySettings,
   PublicUserCard,
+  PublicUserProfileResponse,
   SocialOverviewResponse,
   VisibilityMode,
 } from '../types';
+import { RatingInteractions } from '../components/RatingInteractions';
 
 async function resizeImageToDataUrl(file: File): Promise<string> {
   const bitmapUrl = URL.createObjectURL(file);
@@ -80,10 +82,12 @@ export function ProfilePage() {
   const [savingPrivacy, setSavingPrivacy] = useState(false);
   const [privacyMsg, setPrivacyMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'friends' | 'followers' | 'following' | 'search'>('friends');
+  const [activeTab, setActiveTab] = useState<'friends' | 'followers' | 'following' | 'search' | 'ratings'>('friends');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<PublicUserCard[]>([]);
   const [searching, setSearching] = useState(false);
+  const [myRatingsData, setMyRatingsData] = useState<PublicUserProfileResponse | null>(null);
+  const [loadingMyRatings, setLoadingMyRatings] = useState(false);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
   const [copiedMySlug, setCopiedMySlug] = useState(false);
 
@@ -660,20 +664,30 @@ export function ProfilePage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:inline-flex gap-1 rounded-xl bg-[#0b0c10] p-1 border border-white/[0.08]">
+        <div className="flex flex-wrap gap-1 rounded-xl bg-[#0b0c10] p-1 border border-white/[0.08]">
           {(
             [
               { key: 'friends', label: `${t.tabFriends} (${friends.length})` },
               { key: 'followers', label: `${t.tabFollowers} (${followers.length})` },
               { key: 'following', label: `${t.tabFollowing} (${following.length})` },
               { key: 'search', label: t.tabFindPeople },
+              { key: 'ratings', label: t.myRatingsCommentsTab },
             ] as const
           ).map((tab) => (
             <button
               key={tab.key}
               type="button"
-              onClick={() => setActiveTab(tab.key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors text-center truncate ${
+              onClick={() => {
+                setActiveTab(tab.key);
+                if (tab.key === 'ratings' && user && !myRatingsData && !loadingMyRatings) {
+                  setLoadingMyRatings(true);
+                  void api
+                    .getUserProfile(user.id)
+                    .then((res) => setMyRatingsData(res))
+                    .finally(() => setLoadingMyRatings(false));
+                }
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors text-center truncate cursor-pointer ${
                 activeTab === tab.key
                   ? 'bg-[#d95d4e] text-white'
                   : 'text-[#9ca3af] hover:text-[#f3efe6]'
@@ -697,7 +711,75 @@ export function ProfilePage() {
           </div>
         )}
 
-        {loadingSocial ? (
+        {activeTab === 'ratings' ? (
+          loadingMyRatings ? (
+            <div className="py-8 flex justify-center">
+              <Loader2 className="w-5 h-5 animate-spin text-[#e09f5a]" />
+            </div>
+          ) : !myRatingsData ||
+            (myRatingsData.ratedSongs.length === 0 && myRatingsData.ratedReleases.length === 0) ? (
+            <div className="rounded-xl bg-[#0b0c10]/50 border border-dashed border-white/10 p-6 text-center text-xs sm:text-sm text-[#9ca3af]">
+              {t.noSharedItems}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {myRatingsData.ratedSongs.slice(0, 20).map((song) => (
+                <div
+                  key={`my-song-${song.id}`}
+                  className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.07] p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-semibold text-[#e09f5a]">{song.artist_name}</span>
+                      <div className="text-sm font-semibold text-[#f3efe6] truncate">{song.title}</div>
+                    </div>
+                    {song.rating !== null && (
+                      <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-lg bg-[#5fb38e]/15 text-[#5fb38e] border border-[#5fb38e]/30 shrink-0">
+                        {song.rating}/100
+                      </span>
+                    )}
+                  </div>
+                  {song.rating !== null && user && (
+                    <RatingInteractions
+                      ownerId={user.id}
+                      targetType="song"
+                      targetId={song.id}
+                      initialReactions={song.reactions || []}
+                      initialCommentCount={song.commentCount || 0}
+                    />
+                  )}
+                </div>
+              ))}
+              {myRatingsData.ratedReleases.slice(0, 12).map((rel) => (
+                <div
+                  key={`my-rel-${rel.id}`}
+                  className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.07] p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-semibold text-[#e09f5a]">{rel.artist_name}</span>
+                      <div className="text-sm font-semibold text-[#f3efe6] truncate">{rel.title}</div>
+                    </div>
+                    {rel.rating !== null && (
+                      <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-lg bg-[#e09f5a]/15 text-[#e09f5a] border border-[#e09f5a]/30 shrink-0">
+                        {rel.rating}/100
+                      </span>
+                    )}
+                  </div>
+                  {rel.rating !== null && user && (
+                    <RatingInteractions
+                      ownerId={user.id}
+                      targetType="release"
+                      targetId={rel.id}
+                      initialReactions={rel.reactions || []}
+                      initialCommentCount={rel.commentCount || 0}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          )
+        ) : loadingSocial ? (
           <div className="h-24 rounded-xl bg-[#0b0c10]/50 animate-pulse" />
         ) : activeTab === 'friends' ? (
           friends.length === 0 ? (

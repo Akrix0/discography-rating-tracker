@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -9,16 +10,20 @@ import { getDb, getUserSetting, ROOT_DIR, setUserSetting, type Db } from './db.t
 import { importCatalogData } from './importer.ts';
 import { createAdminRouter, createPresenceRouter } from './routes/admin.ts';
 import { attachUserMiddleware, createAuthRouter, requireAuth } from './routes/auth.ts';
+import { createMessagesRouter } from './routes/messages.ts';
+import { createPlayerRouter } from './routes/player.ts';
 import { createSocialRouter } from './routes/social.ts';
+import { createWsServer } from './ws.ts';
 import { searchArtistCandidates } from './services/artistSearch.ts';
 import { getJobStatus, startArtistImportJob } from './services/catalogBuilder.ts';
-import { createRateLimiter, csrfProtection, decryptText, encryptText } from './services/security.ts';
+import { createRateLimiter, csrfProtection, decryptText, encryptText, slugifyNickname } from './services/security.ts';
 import { hasSpotifyCredentials, verifySpotifyCredentials } from './services/spotifyApi.ts';
 import {
   CATEGORIES,
   DEFAULT_IMPORT_PREFS,
   type ArtistSummary,
   type BestReleaseBadge,
+  type FriendSongRating,
   type LinkedReleaseSummary,
   type ReleaseDTO,
   type SongDTO,
@@ -37,12 +42,32 @@ app.use(
         defaultSrc: ["'self'"],
         baseUri: ["'self'"],
         frameAncestors: ["'none'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
+        scriptSrc: [
+          "'self'",
+          "'unsafe-inline'",
+          'https://www.youtube.com',
+          'https://s.ytimg.com',
+          'https://sdk.scdn.co',
+        ],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         imgSrc: ["'self'", 'data:', 'https:', 'http:'],
-        frameSrc: ["'self'", 'https://open.spotify.com'],
-        connectSrc: ["'self'", 'https://open.spotify.com'],
+        frameSrc: [
+          "'self'",
+          'https://open.spotify.com',
+          'https://www.youtube.com',
+          'https://www.youtube-nocookie.com',
+          'https://sdk.scdn.co',
+        ],
+        connectSrc: [
+          "'self'",
+          'ws:',
+          'wss:',
+          'https://open.spotify.com',
+          'https://api.spotify.com',
+          'https://accounts.spotify.com',
+          'https://www.youtube.com',
+        ],
       },
     },
   })
@@ -104,7 +129,7 @@ async function hydrateSongs(
   if (rows.length === 0) return [];
   const songIds = rows.map((r) => Number(r.id));
   const placeholders = songIds.map(() => '?').join(',');
-  const [relRows, bestRows] = await Promise.all([
+  const [relRows, bestRows, friendRows] = await Promise.all([
     db.all<Record<string, unknown>>(
       `
       SELECT
@@ -145,6 +170,36 @@ async function hydrateSongs(
     `,
       [userId, ...songIds]
     ),
+    db.all<Record<string, unknown>>(
+      `
+      SELECT
+        sr.song_id,
+        sr.rating,
+        u.id AS user_id,
+        u.slug,
+        u.display_name,
+        u.avatar_url
+      FROM song_ratings sr
+      JOIN users u ON u.id = sr.user_id
+      JOIN user_follows f1 ON f1.follower_id = ? AND f1.following_id = u.id
+      JOIN user_follows f2 ON f2.follower_id = u.id AND f2.following_id = ?
+      WHERE sr.song_id IN (${placeholders})
+        AND sr.rating IS NOT NULL
+        AND u.id != ?
+        AND (
+          COALESCE(u.ratings_visibility, 'everyone') IN ('everyone', 'friends')
+          OR (
+            u.ratings_visibility = 'selected'
+            AND EXISTS (
+              SELECT 1 FROM user_privacy_allowlist upa
+              WHERE upa.owner_id = u.id AND upa.viewer_id = ? AND upa.scope = 'ratings'
+            )
+          )
+        )
+      ORDER BY sr.rating DESC, lower(u.display_name) ASC
+    `,
+      [userId, userId, ...songIds, userId, userId]
+    ),
   ]);
 
   const relMap = new Map<number, LinkedReleaseSummary[]>();
@@ -177,6 +232,19 @@ async function hydrateSongs(
     });
   }
 
+  const friendMap = new Map<number, FriendSongRating[]>();
+  for (const fr of friendRows) {
+    const sid = Number(fr.song_id);
+    if (!friendMap.has(sid)) friendMap.set(sid, []);
+    friendMap.get(sid)!.push({
+      userId: Number(fr.user_id),
+      slug: fr.slug ? String(fr.slug) : slugifyNickname(String(fr.display_name || '')),
+      displayName: String(fr.display_name || ''),
+      avatarUrl: fr.avatar_url ? String(fr.avatar_url) : null,
+      rating: Number(fr.rating),
+    });
+  }
+
   return rows.map((r) => {
     const id = Number(r.id);
     return {
@@ -204,6 +272,7 @@ async function hydrateSongs(
       cover_url: r.cover_url ? String(r.cover_url) : null,
       spotify_id: r.spotify_id ? String(r.spotify_id) : null,
       spotify_url: r.spotify_url ? String(r.spotify_url) : null,
+      youtube_id: r.youtube_id ? String(r.youtube_id) : null,
       is_explicit: Boolean(r.is_explicit),
       is_verified: Boolean(r.is_verified),
       verification_note: r.verification_note ? String(r.verification_note) : null,
@@ -216,6 +285,7 @@ async function hydrateSongs(
       note_updated_at: r.note_updated_at ? String(r.note_updated_at) : null,
       releases: relMap.get(id) || [],
       best_of_releases: bestMap.get(id) || [],
+      friend_ratings: friendMap.get(id) || [],
     };
   });
 }
@@ -345,6 +415,8 @@ app.get('/api/health', async (_req, res) => {
 // Auth, Social & Analytics routes
 app.use('/api/auth', createAuthRouter(getDb));
 app.use('/api/social', createSocialRouter(getDb));
+app.use('/api/messages', createMessagesRouter(getDb));
+app.use('/api/player', createPlayerRouter(getDb));
 app.use('/api/presence', createPresenceRouter(getDb));
 app.use('/api/admin', createAdminRouter(getDb));
 
@@ -1905,6 +1977,240 @@ app.post('/api/import/userdata', requireAuth, async (req, res) => {
   res.json({ ok: true, restoredRatings, restoredNotes });
 });
 
+app.get('/api/search', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const userId = req.user!.id;
+  const rawQ = String(req.query.q || '').trim();
+  const rawType = String(req.query.type || 'all').trim();
+  const type =
+    rawType === 'users' || rawType === 'songs' || rawType === 'releases' || rawType === 'artists'
+      ? rawType
+      : 'all';
+
+  const urlMatch = rawQ.match(/\/users\/([^/?#]+)/i);
+  let cleanQ = rawQ;
+  if (urlMatch) {
+    try {
+      cleanQ = decodeURIComponent(urlMatch[1]);
+    } catch {
+      cleanQ = urlMatch[1];
+    }
+  }
+  cleanQ = cleanQ.trim().replace(/^@/, '');
+  const qLower = cleanQ.toLowerCase();
+  const like = `%${qLower}%`;
+  const hasAlnum = /[a-z0-9\u0400-\u04ff]/i.test(cleanQ);
+  const translitSlug = hasAlnum ? slugifyNickname(cleanQ) : '';
+
+  const usersLimit = type === 'users' ? 30 : type === 'all' ? (cleanQ ? 6 : 12) : 0;
+  const releasesLimit = cleanQ ? (type === 'releases' ? 30 : type === 'all' ? 6 : 0) : 0;
+  const songsLimit = cleanQ ? (type === 'songs' ? 30 : type === 'all' ? 8 : 0) : 0;
+  const artistsLimit = cleanQ ? (type === 'artists' ? 20 : 0) : 0;
+
+  const [userRows, userCountRow, releaseRows, releaseCountRow, songRows, songCountRow, artistRows, artistCountRow] =
+    await Promise.all([
+      usersLimit > 0
+        ? cleanQ
+          ? db.all<Record<string, unknown>>(
+              `SELECT
+                u.id, u.slug, u.display_name, u.avatar_url, u.bio, u.created_at,
+                EXISTS(SELECT 1 FROM user_follows f1 WHERE f1.follower_id = ? AND f1.following_id = u.id) AS i_follow,
+                EXISTS(SELECT 1 FROM user_follows f2 WHERE f2.follower_id = u.id AND f2.following_id = ?) AS follows_me
+               FROM users u
+               WHERE u.id != ?
+                 AND (
+                   lower(u.display_name) LIKE ?
+                   OR lower(COALESCE(u.slug, '')) LIKE ?
+                   OR (? != '' AND lower(COALESCE(u.slug, '')) LIKE ?)
+                 )
+               ORDER BY lower(u.display_name) ASC
+               LIMIT ?`,
+              [userId, userId, userId, like, like, translitSlug, `%${translitSlug}%`, usersLimit]
+            )
+          : db.all<Record<string, unknown>>(
+              `SELECT
+                u.id, u.slug, u.display_name, u.avatar_url, u.bio, u.created_at,
+                EXISTS(SELECT 1 FROM user_follows f1 WHERE f1.follower_id = ? AND f1.following_id = u.id) AS i_follow,
+                EXISTS(SELECT 1 FROM user_follows f2 WHERE f2.follower_id = u.id AND f2.following_id = ?) AS follows_me
+               FROM users u
+               WHERE u.id != ?
+               ORDER BY COALESCE(u.last_seen_at, u.created_at) DESC
+               LIMIT ?`,
+              [userId, userId, userId, usersLimit]
+            )
+        : Promise.resolve([]),
+      cleanQ
+        ? db.get<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt FROM users u
+             WHERE u.id != ?
+               AND (
+                 lower(u.display_name) LIKE ?
+                 OR lower(COALESCE(u.slug, '')) LIKE ?
+                 OR (? != '' AND lower(COALESCE(u.slug, '')) LIKE ?)
+               )`,
+            [userId, like, like, translitSlug, `%${translitSlug}%`]
+          )
+        : db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM users WHERE id != ?`, [userId]),
+      releasesLimit > 0
+        ? db.all<Record<string, unknown>>(
+            `SELECT
+              r.id, r.slug, r.title, r.artist_id, a.name AS artist_name, a.slug AS artist_slug,
+              r.category, r.release_type, r.release_year, r.cover_url,
+              rr.rating,
+              CASE WHEN uhr.release_id IS NOT NULL THEN 1 ELSE 0 END AS is_hidden,
+              (SELECT COUNT(*) FROM release_songs rs WHERE rs.release_id = r.id) AS track_count
+             FROM releases r
+             JOIN artists a ON a.id = r.artist_id
+             JOIN user_artists ua ON ua.artist_id = a.id AND ua.user_id = ?
+             LEFT JOIN release_ratings rr ON rr.release_id = r.id AND rr.user_id = ?
+             LEFT JOIN user_hidden_releases uhr ON uhr.release_id = r.id AND uhr.user_id = ?
+             WHERE (lower(r.title) LIKE ? OR lower(a.name) LIKE ?)
+             ORDER BY is_hidden ASC, CASE WHEN rr.rating IS NOT NULL THEN 0 ELSE 1 END ASC, r.release_year DESC, lower(r.title) ASC
+             LIMIT ?`,
+            [userId, userId, userId, like, like, releasesLimit]
+          )
+        : Promise.resolve([]),
+      cleanQ
+        ? db.get<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt
+             FROM releases r
+             JOIN artists a ON a.id = r.artist_id
+             JOIN user_artists ua ON ua.artist_id = a.id AND ua.user_id = ?
+             WHERE (lower(r.title) LIKE ? OR lower(a.name) LIKE ?)`,
+            [userId, like, like]
+          )
+        : Promise.resolve({ cnt: 0 }),
+      songsLimit > 0
+        ? db.all<Record<string, unknown>>(
+            `SELECT
+              s.id, s.title, s.version_tag, s.category, s.artist_id,
+              a.name AS artist_name, a.slug AS artist_slug,
+              s.primary_release_id, pr.slug AS primary_release_slug, pr.title AS primary_release_title,
+              s.cover_url, s.duration_ms, sr.rating
+             FROM songs s
+             JOIN artists a ON a.id = s.artist_id
+             JOIN user_artists ua ON ua.artist_id = a.id AND ua.user_id = ?
+             LEFT JOIN releases pr ON pr.id = s.primary_release_id
+             LEFT JOIN song_ratings sr ON sr.song_id = s.id AND sr.user_id = ?
+             WHERE (
+               lower(s.title) LIKE ?
+               OR lower(COALESCE(s.version_tag, '')) LIKE ?
+               OR lower(a.name) LIKE ?
+               OR lower(COALESCE(pr.title, '')) LIKE ?
+             )
+             ORDER BY CASE WHEN sr.rating IS NOT NULL THEN 0 ELSE 1 END ASC, s.is_alt_or_secondary ASC, lower(s.title) ASC
+             LIMIT ?`,
+            [userId, userId, like, like, like, like, songsLimit]
+          )
+        : Promise.resolve([]),
+      cleanQ
+        ? db.get<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt
+             FROM songs s
+             JOIN artists a ON a.id = s.artist_id
+             JOIN user_artists ua ON ua.artist_id = a.id AND ua.user_id = ?
+             LEFT JOIN releases pr ON pr.id = s.primary_release_id
+             WHERE (
+               lower(s.title) LIKE ?
+               OR lower(COALESCE(s.version_tag, '')) LIKE ?
+               OR lower(a.name) LIKE ?
+               OR lower(COALESCE(pr.title, '')) LIKE ?
+             )`,
+            [userId, like, like, like, like]
+          )
+        : Promise.resolve({ cnt: 0 }),
+      artistsLimit > 0
+        ? db.all<Record<string, unknown>>(
+            `SELECT
+              a.id, a.slug, a.name, a.image_url,
+              (SELECT COUNT(*) FROM releases r WHERE r.artist_id = a.id) AS totalReleases,
+              (SELECT COUNT(*) FROM songs s WHERE s.artist_id = a.id) AS totalSongs,
+              (SELECT COUNT(*) FROM song_ratings sr JOIN songs s ON s.id = sr.song_id WHERE s.artist_id = a.id AND sr.user_id = ? AND sr.rating IS NOT NULL) AS ratedSongs
+             FROM artists a
+             JOIN user_artists ua ON ua.artist_id = a.id AND ua.user_id = ?
+             WHERE lower(a.name) LIKE ?
+             ORDER BY lower(a.name) ASC
+             LIMIT ?`,
+            [userId, userId, like, artistsLimit]
+          )
+        : Promise.resolve([]),
+      cleanQ
+        ? db.get<{ cnt: number }>(
+            `SELECT COUNT(*) AS cnt
+             FROM artists a
+             JOIN user_artists ua ON ua.artist_id = a.id AND ua.user_id = ?
+             WHERE lower(a.name) LIKE ?`,
+            [userId, like]
+          )
+        : Promise.resolve({ cnt: 0 }),
+    ]);
+
+  res.json({
+    query: rawQ,
+    type,
+    users: userRows.map((u) => {
+      const iFollow = Boolean(Number(u.i_follow || 0));
+      const followsMe = Boolean(Number(u.follows_me || 0));
+      return {
+        id: Number(u.id),
+        slug: u.slug ? String(u.slug) : slugifyNickname(String(u.display_name || '')),
+        displayName: String(u.display_name),
+        avatarUrl: u.avatar_url ? String(u.avatar_url) : null,
+        bio: u.bio ? String(u.bio) : '',
+        iFollow,
+        followsMe,
+        isFriend: iFollow && followsMe,
+        createdAt: String(u.created_at),
+      };
+    }),
+    artists: artistRows.map((a) => ({
+      id: Number(a.id),
+      slug: String(a.slug),
+      name: String(a.name),
+      image_url: a.image_url ? String(a.image_url) : null,
+      totalReleases: Number(a.totalReleases || 0),
+      totalSongs: Number(a.totalSongs || 0),
+      ratedSongs: Number(a.ratedSongs || 0),
+    })),
+    releases: releaseRows.map((r) => ({
+      id: Number(r.id),
+      slug: String(r.slug),
+      title: String(r.title),
+      artist_id: Number(r.artist_id),
+      artist_name: String(r.artist_name),
+      artist_slug: String(r.artist_slug),
+      category: r.category,
+      release_type: r.release_type,
+      release_year: r.release_year !== null ? Number(r.release_year) : null,
+      cover_url: r.cover_url ? String(r.cover_url) : null,
+      track_count: Number(r.track_count || 0),
+      rating: r.rating !== null ? Number(r.rating) : null,
+      is_hidden: Boolean(Number(r.is_hidden || 0)),
+    })),
+    songs: songRows.map((s) => ({
+      id: Number(s.id),
+      title: String(s.title),
+      version_tag: s.version_tag ? String(s.version_tag) : null,
+      category: s.category,
+      artist_id: Number(s.artist_id),
+      artist_name: String(s.artist_name),
+      artist_slug: String(s.artist_slug),
+      primary_release_id: s.primary_release_id !== null ? Number(s.primary_release_id) : null,
+      primary_release_slug: s.primary_release_slug ? String(s.primary_release_slug) : null,
+      primary_release_title: s.primary_release_title ? String(s.primary_release_title) : null,
+      cover_url: s.cover_url ? String(s.cover_url) : null,
+      duration_ms: s.duration_ms !== null ? Number(s.duration_ms) : null,
+      rating: s.rating !== null ? Number(s.rating) : null,
+    })),
+    counts: {
+      users: Number(userCountRow?.cnt || 0),
+      artists: Number(artistCountRow?.cnt || 0),
+      releases: Number(releaseCountRow?.cnt || 0),
+      songs: Number(songCountRow?.cnt || 0),
+    },
+  });
+});
+
 // Serve production Vite build if available
 const distDir = path.join(ROOT_DIR, 'dist');
 if (fs.existsSync(path.join(distDir, 'index.html'))) {
@@ -1916,6 +2222,9 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
 
 await getDb();
 
-app.listen(PORT, () => {
-  console.log(`[Server] Discography & Rating Tracker API running at http://localhost:${PORT}`);
+const server = http.createServer(app);
+createWsServer(server, getDb);
+
+server.listen(PORT, () => {
+  console.log(`[Server] Discography & Rating Tracker API + WS running at http://localhost:${PORT}`);
 });

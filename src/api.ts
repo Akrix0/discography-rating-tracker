@@ -3,8 +3,11 @@ import type {
   ArtistCandidate,
   ArtistSummary,
   AuthUser,
+  ConversationSummaryDTO,
+  DirectMessageDTO,
   FilterMetaResponse,
   FilterState,
+  GlobalSearchResponse,
   GlobalStatsResponse,
   ImportJobStatus,
   ImportPreferences,
@@ -12,8 +15,13 @@ import type {
   PrivacySettings,
   PublicUserCard,
   PublicUserProfileResponse,
+  RatingCommentDTO,
+  RatingInteractionsResponse,
+  ReactionKey,
+  ReactionSummary,
   Release,
   ReleaseDetail,
+  SearchFilterTab,
   SocialOverviewResponse,
   Song,
   StatsResponse,
@@ -243,6 +251,140 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(id ? { id } : {}),
     }),
+  clearReadNotifications: () =>
+    request<{ ok: boolean; deletedCount: number }>('/api/social/notifications/read', {
+      method: 'DELETE',
+    }),
+  globalSearch: (q: string, type: SearchFilterTab = 'all') => {
+    const sp = new URLSearchParams();
+    if (q.trim()) sp.set('q', q.trim());
+    sp.set('type', type);
+    return request<GlobalSearchResponse>(`/api/search?${sp.toString()}`);
+  },
+
+  // Stage 2: Rating reactions & comments
+  getRatingInteractions: (ownerId: number, targetType: 'song' | 'release', targetId: number) =>
+    request<RatingInteractionsResponse>(
+      `/api/social/ratings/${ownerId}/${targetType}/${targetId}/interactions`
+    ),
+  reactToRating: (
+    ownerId: number,
+    targetType: 'song' | 'release',
+    targetId: number,
+    emoji: ReactionKey | null
+  ) =>
+    request<{ ok: boolean; reactions: ReactionSummary[] }>(
+      `/api/social/ratings/${ownerId}/${targetType}/${targetId}/reaction`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ emoji }),
+      }
+    ),
+  createRatingComment: (
+    ownerId: number,
+    targetType: 'song' | 'release',
+    targetId: number,
+    content: string,
+    replyToCommentId?: number | null
+  ) =>
+    request<{ ok: boolean; comment: RatingCommentDTO }>(
+      `/api/social/ratings/${ownerId}/${targetType}/${targetId}/comments`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ content, replyToCommentId }),
+      }
+    ),
+  updateRatingComment: (commentId: number, content: string) =>
+    request<{ ok: boolean; comment: RatingCommentDTO }>(`/api/social/comments/${commentId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    }),
+  deleteRatingComment: (commentId: number) =>
+    request<{ ok: boolean }>(`/api/social/comments/${commentId}`, {
+      method: 'DELETE',
+    }),
+  reactToComment: (commentId: number, emoji: ReactionKey | null) =>
+    request<{ ok: boolean; reactions: ReactionSummary[] }>(
+      `/api/social/comments/${commentId}/reaction`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ emoji }),
+      }
+    ),
+
+  // Stage 3: 1-on-1 Messenger
+  getMessageUnreadCount: () => request<{ unreadCount: number }>('/api/messages/unread-count'),
+  getConversations: () =>
+    request<{ unreadTotal: number; conversations: ConversationSummaryDTO[] }>(
+      '/api/messages/conversations'
+    ),
+  getConversationMessages: (peerId: number, beforeId?: number) => {
+    const sp = new URLSearchParams();
+    if (beforeId) sp.set('beforeId', String(beforeId));
+    const qs = sp.toString();
+    return request<{ messages: DirectMessageDTO[] }>(
+      `/api/messages/conversations/${peerId}/messages${qs ? `?${qs}` : ''}`
+    );
+  },
+  sendMessage: (
+    peerId: number,
+    payload: {
+      body?: string;
+      replyToMessageId?: number | null;
+      sharedRating?: {
+        targetType: 'song' | 'release';
+        targetId: number;
+        ownerId?: number;
+      } | null;
+    }
+  ) =>
+    request<{ ok: boolean; message: DirectMessageDTO }>(
+      `/api/messages/conversations/${peerId}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  updateMessage: (messageId: number, body: string) =>
+    request<{ ok: boolean; message: DirectMessageDTO }>(`/api/messages/messages/${messageId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ body }),
+    }),
+  deleteMessage: (messageId: number) =>
+    request<{ ok: boolean }>(`/api/messages/messages/${messageId}`, {
+      method: 'DELETE',
+    }),
+  reactToMessage: (messageId: number, emoji: ReactionKey | null) =>
+    request<{ ok: boolean; reactions: ReactionSummary[] }>(
+      `/api/messages/messages/${messageId}/reaction`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ emoji }),
+      }
+    ),
+  markConversationRead: (peerId: number) =>
+    request<{ ok: boolean; unreadTotal: number }>(
+      `/api/messages/conversations/${peerId}/read`,
+      { method: 'POST' }
+    ),
+
+  // Stage 5: Hybrid Player (YouTube <-> Spotify OAuth)
+  resolveYoutube: (songId: number) =>
+    request<{ youtubeId: string | null; cached: boolean }>(
+      `/api/player/youtube/resolve/${songId}`,
+      { method: 'POST' }
+    ),
+  setManualYoutube: (songId: number, urlOrId: string) =>
+    request<{ ok: boolean; youtubeId: string | null }>(`/api/player/youtube/${songId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ urlOrId }),
+    }),
+  getSpotifyOAuthStatus: () =>
+    request<import('./types').SpotifyOAuthStatus>('/api/player/spotify/status'),
+  getSpotifyOAuthToken: () =>
+    request<{ accessToken: string; isPremium: boolean }>('/api/player/spotify/token'),
+  disconnectSpotifyOAuth: () =>
+    request<{ ok: boolean }>('/api/player/spotify/disconnect', { method: 'DELETE' }),
 };
 
 export function formatDuration(ms: number | null): string {

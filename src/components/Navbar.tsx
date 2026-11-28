@@ -1,15 +1,19 @@
 import { NavLink } from 'react-router-dom';
-import { Activity, BarChart3, Disc3, HeartHandshake, LogOut, Music2, Settings, Users } from 'lucide-react';
+import { Activity, BarChart3, Disc3, HeartHandshake, LogOut, MessageCircle, Music2, Search, Settings, Users, Youtube } from 'lucide-react';
 import { ArtistDropdown } from './ArtistDropdown';
 import { NotificationBell } from './NotificationBell';
 import { PreferencesToggle } from './PreferencesToggle';
 import { Tooltip } from './Tooltip';
 import { btnIcon } from './ui/buttonStyles';
 import { useAuth } from '../context/AuthContext';
+import { useMessenger } from '../context/MessengerContext';
+import { usePlayer } from '../context/PlayerContext';
 import { usePreferences } from '../context/PreferencesContext';
 
 export function Navbar() {
   const { user, logout } = useAuth();
+  const { unreadMessagesCount } = useMessenger();
+  const { playerMode, setPlayerMode } = usePlayer();
   const { t } = usePreferences();
 
   const desktopLinkClass = ({ isActive }: { isActive: boolean }) =>
@@ -33,7 +37,7 @@ export function Navbar() {
     >
       {/* Primary Top Row */}
       <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 lg:gap-3">
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial lg:shrink">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial lg:max-w-[235px] xl:max-w-[280px] lg:shrink">
           <NavLink to="/artists" className="hidden sm:flex items-center gap-2.5 group shrink-0">
             <img
               src="/favicon.svg"
@@ -69,6 +73,24 @@ export function Navbar() {
             <HeartHandshake className="w-4 h-4 shrink-0" />
             <span>{t.navFriends}</span>
           </NavLink>
+          <NavLink to="/messages" className={desktopLinkClass}>
+            <span className="relative inline-flex items-center">
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              {unreadMessagesCount > 0 && (
+                <span
+                  data-testid="chat-unread-badge"
+                  className="ml-1 px-1.5 py-0.2 rounded-full bg-[#d95d4e] text-white text-[10px] font-bold font-mono-num"
+                >
+                  {unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}
+                </span>
+              )}
+            </span>
+            <span>{t.navChat}</span>
+          </NavLink>
+          <NavLink to="/search" title={t.navSearch} className={desktopLinkClass}>
+            <Search className="w-4 h-4 shrink-0" />
+            <span>{t.navSearch}</span>
+          </NavLink>
           <Tooltip content={t.navSettings} position="bottom">
             <NavLink to="/settings" aria-label={t.navSettings} className={desktopLinkClass}>
               <Settings className="w-4 h-4 shrink-0" />
@@ -98,6 +120,40 @@ export function Navbar() {
               </NavLink>
             </Tooltip>
           )}
+
+          <div
+            role="group"
+            aria-label={t.playerSwitchTitle}
+            title={t.playerSwitchTitle}
+            className="inline-flex items-center p-0.5 rounded-xl bg-[#13151c] border border-white/[0.08] shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setPlayerMode('youtube')}
+              aria-pressed={playerMode === 'youtube'}
+              className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-xs font-semibold transition-all cursor-pointer ${
+                playerMode === 'youtube'
+                  ? 'bg-[#ef4444]/20 text-[#f87171] border border-[#ef4444]/40'
+                  : 'text-[#9ca3af] hover:text-[#f3efe6] border border-transparent'
+              }`}
+            >
+              <Youtube className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">{t.playerModeYoutube}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPlayerMode('spotify')}
+              aria-pressed={playerMode === 'spotify'}
+              className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-xs font-semibold transition-all cursor-pointer ${
+                playerMode === 'spotify'
+                  ? 'bg-[#1DB954]/20 text-[#1DB954] border border-[#1DB954]/40'
+                  : 'text-[#9ca3af] hover:text-[#f3efe6] border border-transparent'
+              }`}
+            >
+              <Disc3 className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">{t.playerModeSpotify}</span>
+            </button>
+          </div>
 
           <PreferencesToggle />
 
@@ -151,7 +207,7 @@ export function Navbar() {
         aria-label="Mobile navigation"
         className="lg:hidden border-t border-white/[0.06]"
       >
-        <div className="max-w-7xl mx-auto px-1 sm:px-6 py-1 grid grid-cols-6 gap-0.5 sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-1.5">
+        <div className="max-w-7xl mx-auto px-1 sm:px-6 py-1 grid grid-cols-4 sm:flex sm:flex-wrap sm:items-center sm:justify-center gap-0.5 sm:gap-1.5">
           <NavLink to="/artists" className={mobileLinkClass}>
             <Users className="w-4 h-4 shrink-0" />
             <span className="md:hidden truncate max-w-full">{t.navArtistsShort}</span>
@@ -175,6 +231,21 @@ export function Navbar() {
           <NavLink to="/friends" className={mobileLinkClass}>
             <HeartHandshake className="w-4 h-4 shrink-0" />
             <span className="truncate max-w-full md:whitespace-nowrap">{t.navFriends}</span>
+          </NavLink>
+          <NavLink to="/messages" className={mobileLinkClass}>
+            <span className="relative inline-flex items-center">
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              {unreadMessagesCount > 0 && (
+                <span className="ml-0.5 px-1 rounded-full bg-[#d95d4e] text-white text-[9px] font-bold font-mono-num">
+                  {unreadMessagesCount > 9 ? '9+' : unreadMessagesCount}
+                </span>
+              )}
+            </span>
+            <span className="truncate max-w-full md:whitespace-nowrap">{t.navChat}</span>
+          </NavLink>
+          <NavLink to="/search" className={mobileLinkClass}>
+            <Search className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full md:whitespace-nowrap">{t.navSearch}</span>
           </NavLink>
           <NavLink to="/settings" className={mobileLinkClass}>
             <Settings className="w-4 h-4 shrink-0" />
