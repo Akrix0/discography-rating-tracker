@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertCircle, Loader2, Lock, Mail, User } from 'lucide-react';
 import { PreferencesToggle } from '../components/PreferencesToggle';
+import { VinylStackEmblem } from '../components/VinylStackEmblem';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
 
@@ -41,11 +42,9 @@ export function AuthPage() {
       <div className="flex-1 flex items-center justify-center py-6">
         <div className="w-full max-w-md space-y-6">
           <div className="text-center space-y-3">
-            <img
-              src="/favicon.svg"
-              alt={t.appTitle}
-              className="w-16 h-16 mx-auto rounded-2xl shadow-2xl shadow-black/40 border border-white/10"
-            />
+            <div className="flex justify-center">
+              <VinylStackEmblem size="md" />
+            </div>
             <div>
               <h1 className="font-display text-xl sm:text-3xl font-bold text-[#f3efe6] break-words">
                 {t.appTitle}

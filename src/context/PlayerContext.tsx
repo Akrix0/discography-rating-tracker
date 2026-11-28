@@ -68,6 +68,7 @@ interface SpotifyWebPlayerState {
 interface SpotifyWebPlayerInstance {
   connect: () => Promise<boolean>;
   disconnect: () => void;
+  activateElement?: () => Promise<void>;
   togglePlay: () => Promise<void>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
@@ -77,6 +78,43 @@ interface SpotifyWebPlayerInstance {
 }
 
 const MODE_STORAGE_KEY = 'dtr_player_mode';
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function transferSpotifyPlayback(accessToken: string, deviceId: string): Promise<boolean> {
+  const res = await fetch('https://api.spotify.com/v1/me/player', {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      device_ids: [deviceId],
+      play: false,
+    }),
+  });
+  return res.ok;
+}
+
+async function parseSpotifyErrorMessage(res: Response): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return `Spotify playback error (${res.status})`;
+    try {
+      const json = JSON.parse(text) as { error?: { message?: string; reason?: string } };
+      const detail = json?.error?.message || json?.error?.reason;
+      return detail
+        ? `Spotify playback error (${res.status}): ${detail}`
+        : `Spotify playback error (${res.status})`;
+    } catch {
+      return `Spotify playback error (${res.status}): ${text.slice(0, 140)}`;
+    }
+  } catch {
+    return `Spotify playback error (${res.status})`;
+  }
+}
 
 function loadInitialMode(): PlayerMode {
   try {
@@ -206,7 +244,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       player.addListener('ready', (payload) => {
         const data = payload as { device_id?: string };
         if (!cancelled && data?.device_id) {
-          setSpotifyDeviceId(data.device_id);
+          const deviceId = data.device_id;
+          setSpotifyDeviceId(deviceId);
+          void api
+            .getSpotifyOAuthToken()
+            .then(({ accessToken }) => transferSpotifyPlayback(accessToken, deviceId))
+            .catch(() => {});
         }
       });
 
@@ -384,6 +427,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setIsPlaying(true);
       }
     } else if (activeSource === 'spotify_sdk' && spotifyPlayerRef.current) {
+      await spotifyPlayerRef.current.activateElement?.().catch(() => {});
       await spotifyPlayerRef.current.togglePlay().catch(() => {});
     }
   }, [currentTrack, activeSource, isPlaying]);
@@ -409,10 +453,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           } catch {
             // Ignore
           }
+          await spotifyPlayerRef.current?.activateElement?.().catch(() => {});
           const { accessToken } = await api.getSpotifyOAuthToken();
-          const res = await fetch(
-            `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(spotifyDeviceId)}`,
-            {
+          const playUrl = `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(spotifyDeviceId)}`;
+          const requestPlay = () =>
+            fetch(playUrl, {
               method: 'PUT',
               headers: {
                 Authorization: `Bearer ${accessToken}`,
@@ -421,10 +466,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               body: JSON.stringify({
                 uris: [`spotify:track:${song.spotify_id}`],
               }),
-            }
-          );
+            });
+
+          let res = await requestPlay();
+          if (res.status === 404) {
+            await transferSpotifyPlayback(accessToken, spotifyDeviceId).catch(() => {});
+            await delay(400);
+            res = await requestPlay();
+          }
+
           if (!res.ok) {
-            throw new Error(`Spotify playback error (${res.status})`);
+            throw new Error(await parseSpotifyErrorMessage(res));
           }
           setIsPlaying(true);
         } catch (err) {

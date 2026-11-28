@@ -36,8 +36,8 @@ export function Navbar() {
       style={{ backgroundColor: 'var(--bg-header)' }}
     >
       {/* Primary Top Row */}
-      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 lg:gap-3">
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial lg:max-w-[235px] xl:max-w-[280px] lg:shrink">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 xl:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 sm:flex-initial shrink-0">
           <NavLink to="/artists" className="hidden sm:flex items-center gap-2.5 group shrink-0">
             <img
               src="/favicon.svg"
@@ -51,7 +51,7 @@ export function Navbar() {
 
         <nav
           aria-label="Primary navigation"
-          className="hidden lg:flex items-center gap-0.5 xl:gap-1 shrink-0"
+          className="hidden xl:flex items-center gap-0.5 2xl:gap-1 shrink-0"
         >
           <NavLink to="/artists" title={t.navArtists} className={desktopLinkClass}>
             <Users className="w-4 h-4 shrink-0" />
@@ -87,19 +87,86 @@ export function Navbar() {
             </span>
             <span>{t.navChat}</span>
           </NavLink>
-          <NavLink to="/search" title={t.navSearch} className={desktopLinkClass}>
-            <Search className="w-4 h-4 shrink-0" />
-            <span>{t.navSearch}</span>
-          </NavLink>
-          <Tooltip content={t.navSettings} position="bottom">
-            <NavLink to="/settings" aria-label={t.navSettings} className={desktopLinkClass}>
-              <Settings className="w-4 h-4 shrink-0" />
-              <span className="hidden xl:inline">{t.navSettingsShort}</span>
-            </NavLink>
-          </Tooltip>
         </nav>
 
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="hidden xl:inline-flex">
+            <Tooltip content={t.navSearch} position="bottom">
+              <NavLink
+                to="/search"
+                aria-label={t.navSearch}
+                className={({ isActive }) =>
+                  `${btnIcon} ${
+                    isActive
+                      ? 'bg-[#d95d4e]/20 text-[#f3efe6] border-[#d95d4e]/45'
+                      : ''
+                  }`
+                }
+              >
+                <Search className="w-4 h-4 shrink-0" />
+              </NavLink>
+            </Tooltip>
+          </div>
+
+          <div
+            role="group"
+            aria-label={t.playerSwitchTitle}
+            className="inline-flex items-center p-0.5 rounded-xl bg-[#13151c] border border-white/[0.08] shrink-0"
+          >
+            <Tooltip content={t.playerModeYoutube} position="bottom">
+              <button
+                type="button"
+                onClick={() => setPlayerMode('youtube')}
+                aria-label={t.playerModeYoutube}
+                aria-pressed={playerMode === 'youtube'}
+                className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-all cursor-pointer ${
+                  playerMode === 'youtube'
+                    ? 'bg-[#ef4444]/20 text-[#f87171] border border-[#ef4444]/40'
+                    : 'text-[#9ca3af] hover:text-[#f3efe6] border border-transparent'
+                }`}
+              >
+                <Youtube className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </Tooltip>
+            <Tooltip content={t.playerModeSpotify} position="bottom">
+              <button
+                type="button"
+                onClick={() => setPlayerMode('spotify')}
+                aria-label={t.playerModeSpotify}
+                aria-pressed={playerMode === 'spotify'}
+                className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-all cursor-pointer ${
+                  playerMode === 'spotify'
+                    ? 'bg-[#1DB954]/20 text-[#1DB954] border border-[#1DB954]/40'
+                    : 'text-[#9ca3af] hover:text-[#f3efe6] border border-transparent'
+                }`}
+              >
+                <Disc3 className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </Tooltip>
+          </div>
+
+          <PreferencesToggle />
+
+          {user && <NotificationBell />}
+
+          <div className="hidden xl:inline-flex">
+            <Tooltip content={t.navSettings} position="bottom" align="end">
+              <NavLink
+                to="/settings"
+                aria-label={t.navSettings}
+                className={({ isActive }) =>
+                  `${btnIcon} ${
+                    isActive
+                      ? 'bg-[#d95d4e]/20 text-[#f3efe6] border-[#d95d4e]/45'
+                      : ''
+                  }`
+                }
+              >
+                <Settings className="w-4 h-4 shrink-0" />
+              </NavLink>
+            </Tooltip>
+          </div>
+
           {user?.isAdmin && (
             <Tooltip content={t.navAdmin} position="bottom" align="end">
               <NavLink
@@ -120,44 +187,6 @@ export function Navbar() {
               </NavLink>
             </Tooltip>
           )}
-
-          <div
-            role="group"
-            aria-label={t.playerSwitchTitle}
-            title={t.playerSwitchTitle}
-            className="inline-flex items-center p-0.5 rounded-xl bg-[#13151c] border border-white/[0.08] shrink-0"
-          >
-            <button
-              type="button"
-              onClick={() => setPlayerMode('youtube')}
-              aria-pressed={playerMode === 'youtube'}
-              className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-xs font-semibold transition-all cursor-pointer ${
-                playerMode === 'youtube'
-                  ? 'bg-[#ef4444]/20 text-[#f87171] border border-[#ef4444]/40'
-                  : 'text-[#9ca3af] hover:text-[#f3efe6] border border-transparent'
-              }`}
-            >
-              <Youtube className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden md:inline">{t.playerModeYoutube}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setPlayerMode('spotify')}
-              aria-pressed={playerMode === 'spotify'}
-              className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[10px] sm:text-xs font-semibold transition-all cursor-pointer ${
-                playerMode === 'spotify'
-                  ? 'bg-[#1DB954]/20 text-[#1DB954] border border-[#1DB954]/40'
-                  : 'text-[#9ca3af] hover:text-[#f3efe6] border border-transparent'
-              }`}
-            >
-              <Disc3 className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden md:inline">{t.playerModeSpotify}</span>
-            </button>
-          </div>
-
-          <PreferencesToggle />
-
-          {user && <NotificationBell />}
 
           {user && (
             <div className="flex items-center gap-1 sm:gap-1.5 p-0.5 sm:pl-1.5 sm:pr-1 sm:py-0.5 rounded-xl bg-[#13151c] border border-white/[0.08] min-w-0 shrink-0">
@@ -182,7 +211,7 @@ export function Navbar() {
                       {user.displayName.slice(0, 1)}
                     </div>
                   )}
-                  <span className="hidden xl:inline text-xs font-medium max-w-[84px] truncate">
+                  <span className="hidden 2xl:inline text-xs font-medium max-w-[84px] truncate">
                     {user.displayName}
                   </span>
                 </NavLink>
@@ -202,10 +231,10 @@ export function Navbar() {
         </div>
       </div>
 
-      {/* Mobile & Tablet Navigation Row (< 1024px) */}
+      {/* Mobile & Tablet Navigation Row (< 1280px) */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden border-t border-white/[0.06]"
+        className="xl:hidden border-t border-white/[0.06]"
       >
         <div className="max-w-7xl mx-auto px-1 sm:px-6 py-1 grid grid-cols-4 sm:flex sm:flex-wrap sm:items-center sm:justify-center gap-0.5 sm:gap-1.5">
           <NavLink to="/artists" className={mobileLinkClass}>

@@ -19,6 +19,7 @@ import type { GlobalStatsResponse } from '../types';
 import { SongRow } from '../components/SongRow';
 import { ReleaseCard } from '../components/ReleaseCard';
 import { Tooltip } from '../components/Tooltip';
+import { VinylStackEmblem } from '../components/VinylStackEmblem';
 import { btnDanger, btnPrimary, btnSecondary } from '../components/ui/buttonStyles';
 import {
   canMoveWithinSameRating,
@@ -129,14 +130,20 @@ export function ArtistsHubPage() {
           <p className="text-xs sm:text-sm text-[#9ca3af]">{t.hubSubtitle}</p>
         </div>
 
-        <button
-          type="button"
-          onClick={openAddModal}
-          className="w-full sm:w-auto px-5 py-3 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#d95d4e]/25 shrink-0 transition-colors"
-        >
-          <Plus className="w-4 h-4 shrink-0" />
-          <span>{t.addNewArtist}</span>
-        </button>
+        <div className="flex items-center gap-5 shrink-0">
+          <div className="hidden md:flex items-center justify-center shrink-0">
+            <VinylStackEmblem size="lg" />
+          </div>
+
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="w-full sm:w-auto px-5 py-3 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#d95d4e]/25 shrink-0 transition-colors"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>{t.addNewArtist}</span>
+          </button>
+        </div>
       </section>
 
       {toast && (

@@ -60,7 +60,7 @@ export function ArtistDropdown() {
   return (
     <div
       ref={containerRef}
-      className="relative min-w-0 flex-1 sm:flex-initial sm:w-auto sm:max-w-[220px] lg:max-w-[180px] xl:max-w-[220px]"
+      className="relative min-w-0 flex-1 sm:flex-initial sm:w-[200px] xl:w-[205px] shrink-0"
     >
       <button
         type="button"
