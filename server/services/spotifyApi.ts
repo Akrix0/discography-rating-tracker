@@ -78,7 +78,10 @@ async function spotifyGet<T>(db: Db, url: string, userId?: number): Promise<T> {
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!res.ok) throw new Error(`Spotify API ${res.status} for ${url}`);
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => '');
+    throw new Error(`Spotify API ${res.status} for ${url}${errBody ? `: ${errBody}` : ''}`);
+  }
   return (await res.json()) as T;
 }
 
@@ -155,7 +158,7 @@ export async function fetchFullArtistCatalogSpotifyApi(
   onProgress?: (processed: number, total: number) => void
 ): Promise<RawSpotifyApiAlbum[]> {
   let nextUrl: string | null =
-    `https://api.spotify.com/v1/artists/${spotifyId}/albums?include_groups=album,single,compilation&limit=50`;
+    `https://api.spotify.com/v1/artists/${spotifyId}/albums?include_groups=album,single,compilation&limit=10`;
   const albumIds: string[] = [];
   const seen = new Set<string>();
 
