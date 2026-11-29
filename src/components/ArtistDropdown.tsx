@@ -60,13 +60,14 @@ export function ArtistDropdown() {
   return (
     <div
       ref={containerRef}
-      className="relative min-w-0 flex-1 sm:flex-initial sm:w-[200px] xl:w-[205px] shrink-0"
+      className="relative min-w-0 shrink-0 min-[460px]:flex-1 sm:flex-initial sm:w-[200px] xl:w-[205px]"
     >
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={selectedArtist ? selectedArtist.name : t.allArtists}
         className="w-full max-w-full overflow-hidden flex items-center justify-between gap-1.5 sm:gap-2 pl-1.5 pr-2 sm:pr-2.5 py-1.5 rounded-xl bg-[#13151c] hover:bg-[#1a1d27] border border-white/10 hover:border-white/20 transition-all min-w-0"
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -83,11 +84,11 @@ export function ArtistDropdown() {
                   <Disc3 className="w-4 h-4 text-[#e09f5a]" />
                 )}
               </div>
-              <div className="min-w-0 flex-1 text-left">
+              <div className="hidden min-[460px]:block min-w-0 flex-1 text-left">
                 <div className="text-xs sm:text-sm font-semibold text-[#f3efe6] truncate">
                   {selectedArtist.name}
                 </div>
-                <div className="hidden min-[360px]:block text-[10px] font-mono-num text-[#9ca3af] leading-none truncate">
+                <div className="text-[10px] font-mono-num text-[#9ca3af] leading-none truncate">
                   {selectedArtist.ratedSongs}/{selectedArtist.totalSongs} • {selectedArtist.completionPercent}%
                 </div>
               </div>
@@ -97,7 +98,7 @@ export function ArtistDropdown() {
               <div className="w-7 h-7 rounded-lg bg-[#e09f5a]/15 border border-[#e09f5a]/30 flex items-center justify-center shrink-0">
                 <Globe2 className="w-4 h-4 text-[#e09f5a]" />
               </div>
-              <div className="min-w-0 flex-1 text-left">
+              <div className="hidden min-[460px]:block min-w-0 flex-1 text-left">
                 <div className="text-xs sm:text-sm font-semibold text-[#f3efe6] truncate">
                   {t.allArtists}
                 </div>

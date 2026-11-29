@@ -284,12 +284,12 @@ export function ArtistDashboardPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-5 shrink-0">
+          <div className="flex items-center gap-5 w-full lg:w-auto min-w-0 shrink-0">
             <div className="hidden md:flex items-center justify-center shrink-0">
               <VinylStackEmblem size="lg" />
             </div>
 
-            <div className="shrink-0 w-full lg:w-64 rounded-2xl bg-[#0b0c10]/70 border border-white/[0.08] p-4 sm:p-5 space-y-3">
+            <div className="flex-1 min-w-0 lg:flex-none lg:w-64 rounded-2xl bg-[#0b0c10]/70 border border-white/[0.08] p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between text-xs text-[#9ca3af]">
               <span>{t.overallProgress}</span>
               <span className="font-mono-num text-[#e09f5a] font-bold">
