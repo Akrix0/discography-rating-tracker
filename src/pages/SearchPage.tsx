@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, formatDuration } from '../api';
+import { useArtist } from '../context/ArtistContext';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS } from '../i18n/translations';
@@ -24,6 +25,7 @@ import type { GlobalSearchResponse, PublicUserCard, SearchFilterTab } from '../t
 const FILTER_TABS: SearchFilterTab[] = ['all', 'users', 'songs', 'releases'];
 
 export function SearchPage() {
+  const { openQuickRateModal } = useArtist();
   const { user } = useAuth();
   const { t, lang } = usePreferences();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -262,34 +264,45 @@ export function SearchPage() {
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-          {FILTER_TABS.map((tab) => {
-            const count = tabCount(tab);
-            const active = activeTab === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setActiveTab(tab)}
-                className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
-                  active
-                    ? 'bg-[#d95d4e] text-white border-[#d95d4e] shadow-sm'
-                    : 'bg-[#0b0c10] text-[#9ca3af] hover:text-[#f3efe6] border-white/10 hover:border-white/20'
-                }`}
-              >
-                <span>{tabLabel(tab)}</span>
-                {trimmedQuery && count !== null && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num ${
-                      active ? 'bg-black/25 text-white' : 'bg-white/[0.07] text-[#9ca3af]'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            {FILTER_TABS.map((tab) => {
+              const count = tabCount(tab);
+              const active = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveTab(tab)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[#d95d4e] text-white border-[#d95d4e] shadow-sm'
+                      : 'bg-[#0b0c10] text-[#9ca3af] hover:text-[#f3efe6] border-white/10 hover:border-white/20'
+                  }`}
+                >
+                  <span>{tabLabel(tab)}</span>
+                  {trimmedQuery && count !== null && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num ${
+                        active ? 'bg-black/25 text-white' : 'bg-white/[0.07] text-[#9ca3af]'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={openQuickRateModal}
+            className="px-3.5 py-1.5 rounded-full bg-[#e09f5a]/15 hover:bg-[#e09f5a]/25 border border-[#e09f5a]/40 text-xs font-semibold text-[#e09f5a] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+          >
+            <Music2 className="w-3.5 h-3.5" />
+            <span>{t.onboardingQuickRateCta}</span>
+          </button>
         </div>
       </section>
 

@@ -449,6 +449,22 @@ async function createSchema(db: Db): Promise<void> {
     await db.exec('ALTER TABLE songs ADD COLUMN youtube_id TEXT;');
   }
 
+  const srRatedCols = await db.all<{ name: string }>('PRAGMA table_info(song_ratings)');
+  if (!srRatedCols.some((c) => c.name === 'rated_at')) {
+    await db.exec(`
+      ALTER TABLE song_ratings ADD COLUMN rated_at TEXT;
+      UPDATE song_ratings SET rated_at = updated_at WHERE rating IS NOT NULL AND rated_at IS NULL;
+    `);
+  }
+
+  const rrRatedCols = await db.all<{ name: string }>('PRAGMA table_info(release_ratings)');
+  if (!rrRatedCols.some((c) => c.name === 'rated_at')) {
+    await db.exec(`
+      ALTER TABLE release_ratings ADD COLUMN rated_at TEXT;
+      UPDATE release_ratings SET rated_at = updated_at WHERE rating IS NOT NULL AND rated_at IS NULL;
+    `);
+  }
+
   // Migrate existing user_privacy_allowlist tables whose CHECK constraint lacked 'connections'
   const allowDdl = await db.get<{ sql: string }>(
     "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'user_privacy_allowlist'"

@@ -156,7 +156,9 @@ export function ArtistDropdown() {
             <div className="my-1 border-t border-white/[0.06]" />
 
             {filteredArtists.length === 0 ? (
-              <div className="py-6 text-center text-xs text-[#6b7280]">{t.noMatches}</div>
+              <div className="py-5 px-3 text-center text-xs text-[#9ca3af]">
+                {artists.length === 0 ? t.dropdownEmptyLibrary : t.noMatches}
+              </div>
             ) : (
               filteredArtists.map((artist) => {
                 const isSelected = artist.id === selectedArtistId;

@@ -12,6 +12,7 @@ interface RatingInteractionsProps {
   initialReactions?: ReactionSummary[];
   initialCommentCount?: number;
   defaultOpen?: boolean;
+  inlineCompact?: boolean;
 }
 
 export function RatingInteractions({
@@ -21,6 +22,7 @@ export function RatingInteractions({
   initialReactions = [],
   initialCommentCount = 0,
   defaultOpen = false,
+  inlineCompact = false,
 }: RatingInteractionsProps) {
   const { t, lang } = usePreferences();
 
@@ -166,7 +168,7 @@ export function RatingInteractions({
   };
 
   return (
-    <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
+    <div className={inlineCompact ? 'pt-1 space-y-2' : 'pt-2 border-t border-white/[0.06] space-y-2.5'}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <ReactionBar
           reactions={reactions}
@@ -178,15 +180,15 @@ export function RatingInteractions({
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className={`px-2.5 py-1 rounded-full text-[11px] font-medium border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+          className={`px-2 py-0.5 rounded-full text-[11px] font-medium border inline-flex items-center gap-1 transition-colors cursor-pointer ${
             open
               ? 'bg-[#e09f5a]/15 text-[#e09f5a] border-[#e09f5a]/35'
               : 'bg-white/[0.04] hover:bg-white/[0.09] text-[#9ca3af] hover:text-[#f3efe6] border-white/10'
           }`}
         >
-          <MessageCircle className="w-3.5 h-3.5" />
-          <span>{t.commentsLabel}</span>
-          {commentCount > 0 && (
+          <MessageCircle className="w-3 h-3" />
+          {!inlineCompact && <span>{t.commentsLabel}</span>}
+          {(commentCount > 0 || inlineCompact) && (
             <span className="font-mono-num font-bold text-[#f3efe6]">{commentCount}</span>
           )}
         </button>

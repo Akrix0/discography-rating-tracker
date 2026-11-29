@@ -21,12 +21,13 @@ import {
   type Release,
 } from '../types';
 import { DEFAULT_FILTERS, FilterBar } from '../components/FilterBar';
+import { EmptyLibraryOnboarding } from '../components/EmptyLibraryOnboarding';
 import { ReleaseCard } from '../components/ReleaseCard';
 import { Tooltip } from '../components/Tooltip';
 import { btnPrimary, btnSecondary } from '../components/ui/buttonStyles';
 
 export function ReleasesPage() {
-  const { selectedArtistId, selectedArtist, refreshArtists } = useArtist();
+  const { artists, loadingArtists, selectedArtistId, selectedArtist, refreshArtists } = useArtist();
   const { t } = usePreferences();
   const [searchParams, setSearchParams] = useSearchParams();
   const [meta, setMeta] = useState<FilterMetaResponse | null>(null);
@@ -189,6 +190,10 @@ export function ReleasesPage() {
       : selectedBulkCount;
 
   const activeHiddenFilter = filters.hiddenFilter || 'visible';
+
+  if (!loadingArtists && artists.length === 0) {
+    return <EmptyLibraryOnboarding />;
+  }
 
   return (
     <div className={`space-y-6 ${bulkMode ? 'pt-28 sm:pt-24' : ''}`}>

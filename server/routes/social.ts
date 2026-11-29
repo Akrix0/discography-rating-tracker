@@ -546,16 +546,19 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
               `SELECT
                 s.id, s.title, s.version_tag, s.category, s.cover_url, s.spotify_url,
                 a.id AS artist_id, a.name AS artist_name,
-                pr.title AS release_title, pr.slug AS release_slug,
-                sr.rating, sr.rank_order, sr.updated_at AS rating_updated_at,
+                pr.id AS release_id, pr.title AS release_title, pr.slug AS release_slug,
+                pr.release_year AS release_year, pr.cover_url AS release_cover_url,
+                (SELECT COUNT(*) FROM release_songs rs WHERE rs.release_id = pr.id) AS release_total_tracks,
+                CASE WHEN ua.artist_id IS NULL THEN 1 ELSE 0 END AS is_standalone,
+                sr.rating, sr.rank_order, sr.rated_at AS rating_rated_at, sr.updated_at AS rating_updated_at,
                 COALESCE(n.content_enc, '') AS note_enc, n.updated_at AS note_updated_at
-               FROM user_artists ua
-               JOIN songs s ON s.artist_id = ua.artist_id
+               FROM songs s
                JOIN artists a ON a.id = s.artist_id
+               LEFT JOIN user_artists ua ON ua.artist_id = s.artist_id AND ua.user_id = ?
                LEFT JOIN releases pr ON pr.id = s.primary_release_id
                LEFT JOIN song_ratings sr ON sr.song_id = s.id AND sr.user_id = ?
                LEFT JOIN notes n ON n.user_id = ? AND n.target_type = 'song' AND n.target_id = s.id
-               WHERE ua.user_id = ?
+               WHERE (ua.user_id IS NOT NULL OR sr.rating IS NOT NULL OR (n.content_enc IS NOT NULL AND n.content_enc != ''))
                  AND (
                    (? = 1 AND sr.rating IS NOT NULL)
                    OR (? = 1 AND n.content_enc IS NOT NULL AND n.content_enc != '')
@@ -564,9 +567,9 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
                  CASE WHEN ? = 1 AND sr.rating IS NOT NULL THEN 0 ELSE 1 END ASC,
                  CASE WHEN ? = 1 THEN sr.rating ELSE 0 END DESC,
                  CASE WHEN ? = 1 THEN COALESCE(sr.rank_order, 999999) ELSE 999999 END ASC,
-                 COALESCE(sr.updated_at, n.updated_at) DESC,
+                 COALESCE(sr.rated_at, sr.updated_at, n.updated_at) DESC,
                  s.id ASC
-               LIMIT 200`,
+               LIMIT 300`,
               [
                 targetId,
                 targetId,
@@ -582,7 +585,7 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
               `SELECT
                 r.id, r.slug, r.title, r.category, r.release_type, r.release_year, r.cover_url, r.spotify_url,
                 a.id AS artist_id, a.name AS artist_name,
-                rr.rating, rr.updated_at AS rating_updated_at,
+                rr.rating, rr.rated_at AS rating_rated_at, rr.updated_at AS rating_updated_at,
                 COALESCE(n.content_enc, '') AS note_enc, n.updated_at AS note_updated_at,
                 bs.title AS best_song_title
                FROM user_artists ua
@@ -600,7 +603,7 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
                ORDER BY
                  CASE WHEN ? = 1 AND rr.rating IS NOT NULL THEN 0 ELSE 1 END ASC,
                  CASE WHEN ? = 1 THEN rr.rating ELSE 0 END DESC,
-                 COALESCE(rr.updated_at, n.updated_at) DESC
+                 COALESCE(rr.rated_at, rr.updated_at, n.updated_at) DESC
                LIMIT 120`,
               [
                 targetId,
@@ -759,13 +762,29 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
         spotify_url: s.spotify_url ? String(s.spotify_url) : null,
         artist_id: Number(s.artist_id),
         artist_name: String(s.artist_name),
+        release_id: s.release_id !== null && s.release_id !== undefined ? Number(s.release_id) : null,
         release_title: s.release_title ? String(s.release_title) : null,
         release_slug: s.release_slug ? String(s.release_slug) : null,
+        release_year:
+          s.release_year !== null && s.release_year !== undefined ? Number(s.release_year) : null,
+        release_cover_url: s.release_cover_url ? String(s.release_cover_url) : null,
+        release_total_tracks:
+          s.release_total_tracks !== null && s.release_total_tracks !== undefined
+            ? Number(s.release_total_tracks)
+            : 0,
+        isStandalone: Boolean(Number(s.is_standalone || 0)),
         rating: canViewRatings && s.rating !== null ? Number(s.rating) : null,
         note: canViewNotes && s.note_enc ? decryptText(String(s.note_enc)) : null,
         best_of_releases: canViewRatings ? bestBySongMap.get(Number(s.id)) || [] : [],
         reactions: canViewRatings ? songReactionMap.get(Number(s.id)) || [] : [],
         commentCount: canViewRatings ? songCommentCountMap.get(Number(s.id)) || 0 : 0,
+        ratedAt: canViewRatings
+          ? s.rating_rated_at
+            ? String(s.rating_rated_at)
+            : s.rating_updated_at
+            ? String(s.rating_updated_at)
+            : null
+          : null,
         updatedAt: String(s.rating_updated_at || s.note_updated_at || ''),
       })),
       ratedReleases: releaseRows.map((r) => ({
@@ -784,6 +803,13 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
         best_song_title: canViewRatings && r.best_song_title ? String(r.best_song_title) : null,
         reactions: canViewRatings ? releaseReactionMap.get(Number(r.id)) || [] : [],
         commentCount: canViewRatings ? releaseCommentCountMap.get(Number(r.id)) || 0 : 0,
+        ratedAt: canViewRatings
+          ? r.rating_rated_at
+            ? String(r.rating_rated_at)
+            : r.rating_updated_at
+            ? String(r.rating_updated_at)
+            : null
+          : null,
         updatedAt: String(r.rating_updated_at || r.note_updated_at || ''),
       })),
     });

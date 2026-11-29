@@ -11,8 +11,10 @@ import { importCatalogData } from './importer.ts';
 import { createAdminRouter, createPresenceRouter } from './routes/admin.ts';
 import { attachUserMiddleware, createAuthRouter, requireAuth } from './routes/auth.ts';
 import { createMessagesRouter } from './routes/messages.ts';
+import { createMediaRouter } from './routes/media.ts';
 import { createPlayerRouter } from './routes/player.ts';
 import { createSocialRouter } from './routes/social.ts';
+import { createTracksRouter } from './routes/tracks.ts';
 import { createWsServer } from './ws.ts';
 import { searchArtistCandidates } from './services/artistSearch.ts';
 import { getJobStatus, startArtistImportJob } from './services/catalogBuilder.ts';
@@ -51,7 +53,7 @@ app.use(
         ],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
-        imgSrc: ["'self'", 'data:', 'https:', 'http:'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https:', 'http:'],
         frameSrc: [
           "'self'",
           'https://open.spotify.com',
@@ -280,12 +282,14 @@ async function hydrateSongs(
       rating: r.rating !== null && r.rating !== undefined ? Number(r.rating) : null,
       rank_order:
         r.rank_order !== null && r.rank_order !== undefined ? Number(r.rank_order) : null,
+      rated_at: r.rating_rated_at ? String(r.rating_rated_at) : (r.rating_updated_at ? String(r.rating_updated_at) : null),
       rating_updated_at: r.rating_updated_at ? String(r.rating_updated_at) : null,
       note: decryptText(r.note_enc ? String(r.note_enc) : ''),
       note_updated_at: r.note_updated_at ? String(r.note_updated_at) : null,
       releases: relMap.get(id) || [],
       best_of_releases: bestMap.get(id) || [],
       friend_ratings: friendMap.get(id) || [],
+      is_standalone: r.is_standalone !== undefined ? Boolean(Number(r.is_standalone)) : false,
     };
   });
 }
@@ -310,6 +314,7 @@ function mapReleaseRows(rows: Record<string, unknown>[]): ReleaseDTO[] {
     verification_note: r.verification_note ? String(r.verification_note) : null,
     created_at: String(r.created_at),
     rating: r.rating !== null && r.rating !== undefined ? Number(r.rating) : null,
+    rated_at: r.rating_rated_at ? String(r.rating_rated_at) : (r.rating_updated_at ? String(r.rating_updated_at) : null),
     rating_updated_at: r.rating_updated_at ? String(r.rating_updated_at) : null,
     note: decryptText(r.note_enc ? String(r.note_enc) : ''),
     note_updated_at: r.note_updated_at ? String(r.note_updated_at) : null,
@@ -416,7 +421,9 @@ app.get('/api/health', async (_req, res) => {
 app.use('/api/auth', createAuthRouter(getDb));
 app.use('/api/social', createSocialRouter(getDb));
 app.use('/api/messages', createMessagesRouter(getDb));
+app.use('/api/media', createMediaRouter(getDb));
 app.use('/api/player', createPlayerRouter(getDb));
+app.use('/api/tracks', createTracksRouter(getDb));
 app.use('/api/presence', createPresenceRouter(getDb));
 app.use('/api/admin', createAdminRouter(getDb));
 
@@ -572,6 +579,7 @@ app.get('/api/global/stats', requireAuth, async (req, res) => {
       pr.release_type AS primary_release_type,
       sr.rating,
       sr.rank_order,
+      sr.rated_at AS rating_rated_at,
       sr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
       n.updated_at AS note_updated_at
@@ -592,6 +600,7 @@ app.get('/api/global/stats', requireAuth, async (req, res) => {
       a.name AS artist_name,
       a.slug AS artist_slug,
       rr.rating,
+      rr.rated_at AS rating_rated_at,
       rr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
       n.updated_at AS note_updated_at,
@@ -816,6 +825,7 @@ app.get('/api/stats', requireAuth, async (req, res) => {
       pr.release_type AS primary_release_type,
       sr.rating,
       sr.rank_order,
+      sr.rated_at AS rating_rated_at,
       sr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
       n.updated_at AS note_updated_at
@@ -837,6 +847,7 @@ app.get('/api/stats', requireAuth, async (req, res) => {
       a.name AS artist_name,
       a.slug AS artist_slug,
       rr.rating,
+      rr.rated_at AS rating_rated_at,
       rr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
       n.updated_at AS note_updated_at,
@@ -943,15 +954,22 @@ app.get('/api/songs', requireAuth, async (req, res) => {
   const maxRating =
     req.query.maxRating !== undefined && req.query.maxRating !== '' ? Number(req.query.maxRating) : null;
   const year = req.query.year !== undefined && req.query.year !== '' ? Number(req.query.year) : null;
+  const standaloneOnly = req.query.standaloneOnly === '1';
   const sortBy = String(req.query.sortBy || 'release_date');
   const sortDir = String(req.query.sortDir || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
-  const where: string[] = ['1=1'];
+  const where: string[] = [
+    artistId
+      ? 's.artist_id = ? AND ua.user_id IS NOT NULL'
+      : '(ua.user_id IS NOT NULL OR sr.rating IS NOT NULL)',
+  ];
   const params: (string | number)[] = [userId, userId, userId];
 
   if (artistId) {
-    where.push('s.artist_id = ?');
     params.push(artistId);
+  }
+  if (standaloneOnly && !artistId) {
+    where.push('ua.artist_id IS NULL AND sr.rating IS NOT NULL');
   }
   if (hideSecondary) {
     where.push('s.is_alt_or_secondary = 0');
@@ -1057,12 +1075,14 @@ app.get('/api/songs', requireAuth, async (req, res) => {
       pr.release_type AS primary_release_type,
       sr.rating,
       sr.rank_order,
+      sr.rated_at AS rating_rated_at,
       sr.updated_at AS rating_updated_at,
+      CASE WHEN ua.artist_id IS NULL THEN 1 ELSE 0 END AS is_standalone,
       COALESCE(n.content_enc, '') AS note_enc,
       n.updated_at AS note_updated_at
     FROM songs s
     JOIN artists a ON a.id = s.artist_id
-    JOIN user_artists ua ON ua.artist_id = a.id AND ua.user_id = ?
+    LEFT JOIN user_artists ua ON ua.artist_id = a.id AND ua.user_id = ?
     LEFT JOIN song_ratings sr ON sr.song_id = s.id AND sr.user_id = ?
     LEFT JOIN releases pr ON pr.id = s.primary_release_id
     LEFT JOIN notes n ON n.user_id = ? AND n.target_type = 'song' AND n.target_id = s.id
@@ -1138,12 +1158,7 @@ app.put('/api/songs/:id/rating', requireAuth, async (req, res) => {
     return;
   }
 
-  const exists = await db.get(
-    `SELECT s.id FROM songs s
-     JOIN user_artists ua ON ua.artist_id = s.artist_id AND ua.user_id = ?
-     WHERE s.id = ?`,
-    [userId, songId]
-  );
+  const exists = await db.get(`SELECT id FROM songs WHERE id = ?`, [songId]);
   if (!exists) {
     res.status(404).json({ error: 'Композицію не знайдено.' });
     return;
@@ -1152,20 +1167,21 @@ app.put('/api/songs/:id/rating', requireAuth, async (req, res) => {
   const now = new Date().toISOString();
   if (parsed === null) {
     await db.run('DELETE FROM song_ratings WHERE user_id = ? AND song_id = ?', [userId, songId]);
-    res.json({ songId, rating: null, updatedAt: now });
+    res.json({ songId, rating: null, ratedAt: null, updatedAt: now });
     return;
   }
 
   await db.run(
-    `INSERT INTO song_ratings (user_id, song_id, rating, rank_order, updated_at)
-     VALUES (?, ?, ?, NULL, ?)
+    `INSERT INTO song_ratings (user_id, song_id, rating, rank_order, rated_at, updated_at)
+     VALUES (?, ?, ?, NULL, ?, ?)
      ON CONFLICT(user_id, song_id) DO UPDATE SET
        rank_order = CASE WHEN song_ratings.rating = excluded.rating THEN song_ratings.rank_order ELSE NULL END,
        rating = excluded.rating,
+       rated_at = excluded.rated_at,
        updated_at = excluded.updated_at`,
-    [userId, songId, parsed, now]
+    [userId, songId, parsed, now, now]
   );
-  res.json({ songId, rating: parsed, updatedAt: now });
+  res.json({ songId, rating: parsed, ratedAt: now, updatedAt: now });
 });
 
 app.put('/api/songs/:id/note', requireAuth, async (req, res) => {
@@ -1174,12 +1190,7 @@ app.put('/api/songs/:id/note', requireAuth, async (req, res) => {
   const songId = Number(req.params.id);
   const note = typeof req.body?.note === 'string' ? req.body.note : '';
 
-  const exists = await db.get(
-    `SELECT s.id FROM songs s
-     JOIN user_artists ua ON ua.artist_id = s.artist_id AND ua.user_id = ?
-     WHERE s.id = ?`,
-    [userId, songId]
-  );
+  const exists = await db.get(`SELECT id FROM songs WHERE id = ?`, [songId]);
   if (!exists) {
     res.status(404).json({ error: 'Композицію не знайдено.' });
     return;
@@ -1307,6 +1318,7 @@ app.get('/api/releases', requireAuth, async (req, res) => {
       a.name AS artist_name,
       a.slug AS artist_slug,
       rr.rating,
+      rr.rated_at AS rating_rated_at,
       rr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
       n.updated_at AS note_updated_at,
@@ -1473,6 +1485,7 @@ app.get('/api/releases/:idOrSlug', requireAuth, async (req, res) => {
       a.name AS artist_name,
       a.slug AS artist_slug,
       rr.rating,
+      rr.rated_at AS rating_rated_at,
       rr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
       n.updated_at AS note_updated_at,
@@ -1525,6 +1538,7 @@ app.get('/api/releases/:idOrSlug', requireAuth, async (req, res) => {
       pr.release_type AS primary_release_type,
       sr.rating,
       sr.rank_order,
+      sr.rated_at AS rating_rated_at,
       sr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
       n.updated_at AS note_updated_at
@@ -1619,13 +1633,14 @@ app.put('/api/releases/:id/best-track', requireAuth, async (req, res) => {
       args: [userId, releaseId, songId, now],
     },
     {
-      sql: `INSERT INTO song_ratings (user_id, song_id, rating, rank_order, updated_at)
-            VALUES (?, ?, 100, NULL, ?)
+      sql: `INSERT INTO song_ratings (user_id, song_id, rating, rank_order, rated_at, updated_at)
+            VALUES (?, ?, 100, NULL, ?, ?)
             ON CONFLICT(user_id, song_id) DO UPDATE SET
               rank_order = CASE WHEN song_ratings.rating = 100 THEN song_ratings.rank_order ELSE NULL END,
               rating = 100,
+              rated_at = excluded.rated_at,
               updated_at = excluded.updated_at`,
-      args: [userId, songId, now],
+      args: [userId, songId, now, now],
     },
   ]);
 
@@ -1666,17 +1681,20 @@ app.put('/api/releases/:id/rating', requireAuth, async (req, res) => {
       userId,
       releaseId,
     ]);
-    res.json({ releaseId, rating: null, updatedAt: now });
+    res.json({ releaseId, rating: null, ratedAt: null, updatedAt: now });
     return;
   }
 
   await db.run(
-    `INSERT INTO release_ratings (user_id, release_id, rating, updated_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(user_id, release_id) DO UPDATE SET rating = excluded.rating, updated_at = excluded.updated_at`,
-    [userId, releaseId, parsed, now]
+    `INSERT INTO release_ratings (user_id, release_id, rating, rated_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, release_id) DO UPDATE SET
+       rating = excluded.rating,
+       rated_at = excluded.rated_at,
+       updated_at = excluded.updated_at`,
+    [userId, releaseId, parsed, now, now]
   );
-  res.json({ releaseId, rating: parsed, updatedAt: now });
+  res.json({ releaseId, rating: parsed, ratedAt: now, updatedAt: now });
 });
 
 app.put('/api/releases/:id/note', requireAuth, async (req, res) => {

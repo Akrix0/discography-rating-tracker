@@ -4,7 +4,6 @@ import {
   Check,
   Copy,
   Disc3,
-  ExternalLink,
   Eye,
   EyeOff,
   HeartHandshake,
@@ -24,6 +23,7 @@ import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS } from '../i18n/translations';
 import type { Category, PublicUserCard, PublicUserProfileResponse } from '../types';
 import { RatingInteractions } from '../components/RatingInteractions';
+import { ProfileRatingsView } from '../components/ProfileRatingsView';
 
 type ProfileTab = 'songs' | 'releases' | 'friends' | 'followers' | 'following';
 
@@ -158,16 +158,6 @@ export function UserProfilePage() {
   const { profile, counts, relationship, canViewRatings, canViewNotes, canViewConnections } = data;
   const qLower = q.trim().toLowerCase();
   const connFilterLower = connFilter.trim().toLowerCase().replace(/^@/, '');
-
-  const visibleSongs = data.ratedSongs.filter((s) => {
-    if (artistFilter !== 'all' && s.artist_id !== artistFilter) return false;
-    if (!qLower) return true;
-    return (
-      s.title.toLowerCase().includes(qLower) ||
-      s.artist_name.toLowerCase().includes(qLower) ||
-      (s.release_title || '').toLowerCase().includes(qLower)
-    );
-  });
 
   const visibleReleases = data.ratedReleases.filter((r) => {
     if (artistFilter !== 'all' && r.artist_id !== artistFilter) return false;
@@ -591,96 +581,18 @@ export function UserProfilePage() {
             </p>
           </div>
         ) : tab === 'songs' ? (
-          visibleSongs.length === 0 ? (
-            <div className="rounded-2xl bg-[#13151c] border border-dashed border-white/10 p-8 text-center text-sm text-[#9ca3af]">
-              {t.noSharedItems}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {visibleSongs.map((song) => (
-                <div
-                  key={song.id}
-                  className="rounded-2xl bg-[#13151c] border border-white/[0.07] p-3.5 sm:p-4 space-y-2.5"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#1a1d27] border border-white/10 shrink-0 flex items-center justify-center">
-                        {song.cover_url ? (
-                          <img src={song.cover_url} alt={song.title} className="w-full h-full object-cover" />
-                        ) : (
-                          <Disc3 className="w-6 h-6 text-[#4b5563]" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold text-[#e09f5a] truncate">
-                          {song.artist_name}
-                        </div>
-                        <div className="font-semibold text-sm sm:text-base text-[#f3efe6] break-words">
-                          {song.title}
-                          {song.version_tag && (
-                            <span className="ml-1.5 text-xs text-[#e09f5a]">({song.version_tag})</span>
-                          )}
-                        </div>
-                        <div className="text-xs text-[#9ca3af] flex flex-wrap items-center gap-2 mt-0.5">
-                          <span>{CATEGORY_LABELS[lang][song.category as Category] || song.category}</span>
-                          {song.release_title && <span>• {song.release_title}</span>}
-                        </div>
-                        {canViewRatings && (song.best_of_releases?.length ?? 0) > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1.5">
-                            {song.best_of_releases.map((b) => (
-                              <Link
-                                key={b.id}
-                                to={`/releases/${b.slug}`}
-                                className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#e09f5a]/15 text-[#f3c969] border border-[#e09f5a]/35 inline-flex items-center gap-1 hover:bg-[#e09f5a]/25 transition-colors"
-                              >
-                                <Trophy className="w-3 h-3 shrink-0" />
-                                <span className="truncate">{t.bestOnReleaseBadge(b.title)}</span>
-                              </Link>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {canViewRatings && song.rating !== null && (
-                        <span className="font-mono-num text-sm font-bold px-2.5 py-1 rounded-lg bg-[#5fb38e]/15 text-[#5fb38e] border border-[#5fb38e]/30">
-                          {song.rating}/100
-                        </span>
-                      )}
-                      {song.spotify_url && (
-                        <a
-                          href={song.spotify_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="w-8 h-8 rounded-lg bg-[#1a1d27] border border-white/10 text-[#1DB954] flex items-center justify-center hover:bg-[#1DB954]/15"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-
-                  {canViewNotes && song.note && (
-                    <div className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.06] px-3 py-2 text-xs sm:text-sm text-[#e5e0d5] whitespace-pre-wrap break-words flex items-start gap-2">
-                      <MessageSquare className="w-3.5 h-3.5 text-[#e09f5a] mt-0.5 shrink-0" />
-                      <span>{song.note}</span>
-                    </div>
-                  )}
-
-                  {canViewRatings && song.rating !== null && (
-                    <RatingInteractions
-                      ownerId={profile.id}
-                      targetType="song"
-                      targetId={song.id}
-                      initialReactions={song.reactions || []}
-                      initialCommentCount={song.commentCount || 0}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          )
+          <ProfileRatingsView
+            ownerId={profile.id}
+            songs={
+              artistFilter === 'all'
+                ? data.ratedSongs
+                : data.ratedSongs.filter((s) => s.artist_id === artistFilter)
+            }
+            releases={data.ratedReleases}
+            canViewRatings={canViewRatings}
+            canViewNotes={canViewNotes}
+            searchQuery={q}
+          />
         ) : tab === 'releases' ? (
           visibleReleases.length === 0 ? (
             <div className="rounded-2xl bg-[#13151c] border border-dashed border-white/10 p-8 text-center text-sm text-[#9ca3af]">

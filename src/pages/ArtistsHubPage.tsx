@@ -17,6 +17,7 @@ import { useArtist } from '../context/ArtistContext';
 import { usePreferences } from '../context/PreferencesContext';
 import type { GlobalStatsResponse } from '../types';
 import { SongRow } from '../components/SongRow';
+import { EmptyLibraryOnboarding } from '../components/EmptyLibraryOnboarding';
 import { ReleaseCard } from '../components/ReleaseCard';
 import { Tooltip } from '../components/Tooltip';
 import { VinylStackEmblem } from '../components/VinylStackEmblem';
@@ -29,7 +30,7 @@ import {
 } from '../utils/reorderSameScore';
 
 export function ArtistsHubPage() {
-  const { setSelectedArtistId, refreshArtists, openAddModal } = useArtist();
+  const { setSelectedArtistId, refreshArtists, openAddModal, openQuickRateModal } = useArtist();
   const { t } = usePreferences();
   const navigate = useNavigate();
 
@@ -116,6 +117,10 @@ export function ArtistsHubPage() {
     );
   }
 
+  if (stats.totalArtists === 0) {
+    return <EmptyLibraryOnboarding />;
+  }
+
   return (
     <div className="space-y-6 sm:space-y-8">
       <section className="rounded-3xl bg-gradient-to-br from-[#171923] via-[#13151c] to-[#1a1418] border border-white/[0.08] p-4 sm:p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-6">
@@ -130,19 +135,29 @@ export function ArtistsHubPage() {
           <p className="text-xs sm:text-sm text-[#9ca3af]">{t.hubSubtitle}</p>
         </div>
 
-        <div className="flex items-center gap-5 shrink-0">
+        <div className="flex items-center gap-4 flex-wrap shrink-0">
           <div className="hidden md:flex items-center justify-center shrink-0">
             <VinylStackEmblem size="lg" />
           </div>
 
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="w-full sm:w-auto px-5 py-3 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#d95d4e]/25 shrink-0 transition-colors"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>{t.addNewArtist}</span>
-          </button>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="px-5 py-3 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-lg shadow-[#d95d4e]/25 shrink-0 transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>{t.addNewArtist}</span>
+            </button>
+            <button
+              type="button"
+              onClick={openQuickRateModal}
+              className="px-4 py-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[#f3efe6] text-sm font-semibold inline-flex items-center justify-center gap-2 shrink-0 transition-colors cursor-pointer"
+            >
+              <Music2 className="w-4 h-4 text-[#e09f5a] shrink-0" />
+              <span>{t.onboardingQuickRateCta}</span>
+            </button>
+          </div>
         </div>
       </section>
 

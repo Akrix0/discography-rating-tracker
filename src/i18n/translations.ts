@@ -519,6 +519,51 @@ export const UI_TEXT = {
     spotifyOauthPremiumBadge: 'Spotify Premium активний',
     spotifyOauthFreeBadge: 'Spotify Free (залишається 30с прев’ю)',
     spotifyOauthNeedKeys: 'Спочатку збережіть Spotify Client ID та Client Secret вище.',
+
+    // Stage 1: Clean Empty-Library Onboarding
+    onboardingBadge: 'Чистий старт',
+    onboardingTitle: 'Твоя музична бібліотека поки порожня',
+    onboardingSubtitle:
+      'Додай улюбленого виконавця з повною дискографією або швидко знайди та оціни окрему пісню без імпорту всіх альбомів.',
+    onboardingAddArtistCta: 'Додати виконавця',
+    onboardingQuickRateCta: 'Оцінити окрему пісню',
+    dropdownEmptyLibrary: 'Поки немає доданих виконавців — додай першого нижче або оціни окремий трек.',
+
+    // Stage 3: Cloudinary Avatar & Crop
+    avatarCropTitle: 'Обрізка аватарки',
+    avatarCropHint: 'Перетягніть фото та налаштуйте масштаб (1:1, WebP 512×512).',
+    avatarZoomLabel: 'Масштаб',
+    avatarSaveUploadBtn: 'Зберегти та завантажити',
+    avatarInvalidFile: 'Не вдалося прочитати зображення',
+    avatarTooBigErr: 'Максимальний розмір фото — 15 МБ',
+    avatarUploadedMsg: 'Аватарку завантажено в хмару й оновлено!',
+    avatarDeletedMsg: 'Аватарку видалено.',
+
+    // Stage 4: Compact SongRow, rated_at & Profile Ratings Redesign
+    densityLabel: 'Вигляд:',
+    densityCompact: 'Компактний',
+    densityDetailed: 'Детальний',
+    profileViewByAlbums: 'По альбомах',
+    profileViewFlatList: 'Списком',
+    profileSortScore: 'За оцінкою (найвищі)',
+    profileSortRatedAt: 'Останні оцінки',
+    profileSortTitle: 'За назвою',
+    standaloneSongsSection: 'Окремі пісні',
+    standaloneBadge: 'Окремий трек',
+    standaloneFilterBtn: 'Лише окремі пісні',
+    ratedXofY: (rated: number, total: number) => `Оцінено ${rated}/${total}`,
+    avgScoreLabel: 'Середня',
+    albumScoreLabel: 'Оцінка альбому',
+
+    // Stage 5: Quick Rate Standalone Track Modal
+    quickRateTitle: 'Оцінити окрему пісню',
+    quickRateSub: 'Знайдіть будь-який трек без додавання всієї дискографії виконавця.',
+    quickRateSearchPlaceholder: 'Назва треку або виконавець…',
+    quickRateSearching: 'Шукаємо треки…',
+    quickRateNoResults: 'Нічого не знайдено. Спробуйте інший запит.',
+    quickRateScoreLabel: 'Оцінка (0–100)',
+    quickRateSaveBtn: 'Зберегти оцінку',
+    quickRateSavedMsg: 'Оцінку збережено до окремих пісень!',
   },
 
   en: {
@@ -990,5 +1035,50 @@ export const UI_TEXT = {
     spotifyOauthPremiumBadge: 'Spotify Premium active',
     spotifyOauthFreeBadge: 'Spotify Free (30s embed fallback)',
     spotifyOauthNeedKeys: 'Save your Spotify Client ID & Client Secret above first.',
+
+    // Stage 1: Clean Empty-Library Onboarding
+    onboardingBadge: 'Clean Start',
+    onboardingTitle: 'Your music library is empty',
+    onboardingSubtitle:
+      'Import an artist with their full discography or quickly search and rate a standalone track without adding every album.',
+    onboardingAddArtistCta: 'Add Artist',
+    onboardingQuickRateCta: 'Rate a Single Track',
+    dropdownEmptyLibrary: 'No artists in your library yet — add one below or rate a standalone song.',
+
+    // Stage 3: Cloudinary Avatar & Crop
+    avatarCropTitle: 'Crop Avatar',
+    avatarCropHint: 'Drag the photo to position and adjust zoom (1:1, WebP 512×512).',
+    avatarZoomLabel: 'Zoom',
+    avatarSaveUploadBtn: 'Save & Upload',
+    avatarInvalidFile: 'Could not read image file',
+    avatarTooBigErr: 'Maximum image size is 15 MB',
+    avatarUploadedMsg: 'Avatar uploaded to cloud and updated!',
+    avatarDeletedMsg: 'Avatar removed.',
+
+    // Stage 4: Compact SongRow, rated_at & Profile Ratings Redesign
+    densityLabel: 'View:',
+    densityCompact: 'Compact',
+    densityDetailed: 'Detailed',
+    profileViewByAlbums: 'By Albums',
+    profileViewFlatList: 'List',
+    profileSortScore: 'By Score (highest)',
+    profileSortRatedAt: 'Recently Rated',
+    profileSortTitle: 'By Title',
+    standaloneSongsSection: 'Standalone Tracks',
+    standaloneBadge: 'Standalone',
+    standaloneFilterBtn: 'Standalone only',
+    ratedXofY: (rated: number, total: number) => `Rated ${rated}/${total}`,
+    avgScoreLabel: 'Avg',
+    albumScoreLabel: 'Album Score',
+
+    // Stage 5: Quick Rate Standalone Track Modal
+    quickRateTitle: 'Rate a Single Track',
+    quickRateSub: 'Find and rate any track without importing the entire artist discography.',
+    quickRateSearchPlaceholder: 'Track title or artist name…',
+    quickRateSearching: 'Searching tracks…',
+    quickRateNoResults: 'No tracks found. Try another query.',
+    quickRateScoreLabel: 'Score (0–100)',
+    quickRateSaveBtn: 'Save Rating',
+    quickRateSavedMsg: 'Rating saved to Standalone Tracks!',
   },
 } as const;

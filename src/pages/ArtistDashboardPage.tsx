@@ -23,6 +23,7 @@ import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS } from '../i18n/translations';
 import { type StatsResponse } from '../types';
 import { SongRow } from '../components/SongRow';
+import { EmptyLibraryOnboarding } from '../components/EmptyLibraryOnboarding';
 import { VinylStackEmblem } from '../components/VinylStackEmblem';
 import {
   canMoveWithinSameRating,
@@ -32,7 +33,7 @@ import {
 } from '../utils/reorderSameScore';
 
 export function ArtistDashboardPage() {
-  const { selectedArtist, selectedArtistId, refreshArtists } = useArtist();
+  const { artists, loadingArtists, selectedArtist, selectedArtistId, refreshArtists } = useArtist();
   const { lang, t } = usePreferences();
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -168,6 +169,10 @@ export function ArtistDashboardPage() {
         <p className="text-[#e87c6f] font-medium">{error || t.errorText}</p>
       </div>
     );
+  }
+
+  if (!loadingArtists && artists.length === 0) {
+    return <EmptyLibraryOnboarding />;
   }
 
   const cards = [

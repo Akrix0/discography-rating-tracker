@@ -124,8 +124,12 @@ export const api = {
     if (hideSecondary) p.set('hideSecondary', '1');
     return request<FilterMetaResponse>(`/api/filters/meta?${p.toString()}`);
   },
-  getSongs: (filters: FilterState, artistId: number | null) =>
-    request<{ total: number; songs: Song[] }>(`/api/songs?${buildFilterParams(filters, artistId)}`),
+  getSongs: (filters: FilterState, artistId: number | null, standaloneOnly = false) => {
+    const qs = buildFilterParams(filters, artistId);
+    return request<{ total: number; songs: Song[] }>(
+      `/api/songs?${qs}${standaloneOnly ? '&standaloneOnly=1' : ''}`
+    );
+  },
   getReleases: (filters: FilterState, artistId: number | null) =>
     request<{ total: number; hiddenTotal: number; releases: Release[] }>(
       `/api/releases?${buildFilterParams(filters, artistId)}`
@@ -385,6 +389,42 @@ export const api = {
     request<{ accessToken: string; isPremium: boolean }>('/api/player/spotify/token'),
   disconnectSpotifyOAuth: () =>
     request<{ ok: boolean }>('/api/player/spotify/disconnect', { method: 'DELETE' }),
+
+  // Media Uploads (Cloudinary)
+  uploadAvatar: async (blob: Blob): Promise<{ ok: boolean; avatarUrl: string }> => {
+    const res = await fetch('/api/media/avatar', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': blob.type || 'image/webp',
+        'X-Requested-With': 'DiscographyTracker',
+      },
+      body: blob,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Upload failed (${res.status})`);
+    }
+    return data as { ok: boolean; avatarUrl: string };
+  },
+  deleteAvatar: () =>
+    request<{ ok: boolean }>('/api/media/avatar', { method: 'DELETE' }),
+
+  // Stage 5: Search & Quick-Rate Standalone Tracks
+  searchExternalTracks: (q: string) =>
+    request<{ tracks: import('./types').ExternalTrackCandidate[] }>(
+      `/api/tracks/search?q=${encodeURIComponent(q)}`
+    ),
+  quickRateTrack: (
+    payload: import('./types').ExternalTrackCandidate & { rating: number; note?: string }
+  ) =>
+    request<{ ok: boolean; songId: number; artistId: number; rating: number; ratedAt: string }>(
+      '/api/tracks/quick-rate',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 };
 
 export function formatDuration(ms: number | null): string {

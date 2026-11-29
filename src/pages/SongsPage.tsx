@@ -13,7 +13,13 @@ import {
   type Song,
 } from '../types';
 import { DEFAULT_FILTERS, FilterBar } from '../components/FilterBar';
-import { SongRow } from '../components/SongRow';
+import { EmptyLibraryOnboarding } from '../components/EmptyLibraryOnboarding';
+import {
+  SongRow,
+  getSavedSongDensity,
+  saveSongDensity,
+  type SongDensity,
+} from '../components/SongRow';
 import {
   getEmbedLoadMode,
   setEmbedLoadMode,
@@ -27,7 +33,14 @@ import {
 } from '../utils/reorderSameScore';
 
 export function SongsPage() {
-  const { selectedArtistId, selectedArtist, refreshArtists } = useArtist();
+  const {
+    artists,
+    loadingArtists,
+    selectedArtistId,
+    selectedArtist,
+    refreshArtists,
+    openQuickRateModal,
+  } = useArtist();
   const { t } = usePreferences();
   const [searchParams, setSearchParams] = useSearchParams();
   const [meta, setMeta] = useState<FilterMetaResponse | null>(null);
@@ -38,6 +51,10 @@ export function SongsPage() {
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [density, setDensity] = useState<SongDensity>(getSavedSongDensity);
+  const [standaloneOnly, setStandaloneOnly] = useState(
+    () => searchParams.get('standaloneOnly') === '1'
+  );
   const [embedMode, setEmbedModeState] = useState<EmbedLoadMode>(getEmbedLoadMode);
   const [dragSongId, setDragSongId] = useState<number | null>(null);
   const [dragOverSongId, setDragOverSongId] = useState<number | null>(null);
@@ -74,14 +91,14 @@ export function SongsPage() {
   }, [selectedArtistId, filters.hideSecondary]);
 
   const fetchSongs = useCallback(
-    async (currentFilters: FilterState, artistId: number | null) => {
+    async (currentFilters: FilterState, artistId: number | null, standOnly: boolean) => {
       if (hasLoadedOnce.current) {
         setIsRefreshing(true);
       } else {
         setLoading(true);
       }
       try {
-        const data = await api.getSongs(currentFilters, artistId);
+        const data = await api.getSongs(currentFilters, artistId, !artistId && standOnly);
         setSongs(data.songs);
         hasLoadedOnce.current = true;
         setError(null);
@@ -98,10 +115,18 @@ export function SongsPage() {
   useEffect(() => {
     setPage(1);
     const timer = window.setTimeout(() => {
-      void fetchSongs(filters, selectedArtistId);
+      void fetchSongs(filters, selectedArtistId, standaloneOnly);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [filters, selectedArtistId, fetchSongs]);
+  }, [filters, selectedArtistId, standaloneOnly, fetchSongs]);
+
+  useEffect(() => {
+    const onLibUpdated = () => {
+      void fetchSongs(filters, selectedArtistId, standaloneOnly);
+    };
+    window.addEventListener('dtr:library-updated', onLibUpdated);
+    return () => window.removeEventListener('dtr:library-updated', onLibUpdated);
+  }, [filters, selectedArtistId, standaloneOnly, fetchSongs]);
 
   const handleFilterChange = (next: FilterState) => {
     setFilters(next);
@@ -162,6 +187,53 @@ export function SongsPage() {
             </span>
           )}
 
+          <button
+            type="button"
+            onClick={openQuickRateModal}
+            className="h-8 px-2.5 rounded-lg bg-[#e09f5a]/15 hover:bg-[#e09f5a]/25 border border-[#e09f5a]/40 text-[#e09f5a] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Music2 className="w-3.5 h-3.5 shrink-0" />
+            <span>{t.onboardingQuickRateCta}</span>
+          </button>
+
+          {!selectedArtist && (
+            <button
+              type="button"
+              onClick={() => setStandaloneOnly((v) => !v)}
+              className={`h-8 px-2.5 rounded-lg border font-medium transition-colors cursor-pointer ${
+                standaloneOnly
+                  ? 'bg-[#d95d4e]/20 border-[#d95d4e]/50 text-[#f3efe6]'
+                  : 'bg-[#13151c] border-white/10 text-[#9ca3af] hover:text-[#f3efe6]'
+              }`}
+            >
+              {t.standaloneFilterBtn}
+            </button>
+          )}
+
+          <div
+            role="group"
+            aria-label={t.densityLabel}
+            className="inline-flex rounded-lg bg-[#13151c] p-0.5 border border-white/10"
+          >
+            {(['compact', 'detailed'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => {
+                  setDensity(mode);
+                  saveSongDensity(mode);
+                }}
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                  density === mode
+                    ? 'bg-[#e09f5a] text-[#0b0c10]'
+                    : 'text-[#9ca3af] hover:text-[#f3efe6]'
+                }`}
+              >
+                {mode === 'compact' ? t.densityCompact : t.densityDetailed}
+              </button>
+            ))}
+          </div>
+
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="shrink-0">{t.playersMode}</span>
             <select
@@ -220,20 +292,28 @@ export function SongsPage() {
           ))}
         </div>
       ) : visibleSongs.length === 0 ? (
-        <div className="rounded-2xl bg-[#13151c] border border-white/[0.07] p-12 text-center space-y-3">
-          <Music2 className="w-10 h-10 text-[#4b5563] mx-auto" />
-          <div className="text-base font-medium text-[#f3efe6]">{t.nothingFound}</div>
-          <p className="text-sm text-[#9ca3af]">{t.nothingFoundSub}</p>
-          <button
-            type="button"
-            onClick={handleReset}
-            className="px-4 py-2 rounded-xl bg-[#d95d4e] text-white text-sm font-medium hover:bg-[#c84d3e] transition-colors"
-          >
-            {t.resetAllFilters}
-          </button>
-        </div>
+        !loadingArtists && artists.length === 0 ? (
+          <EmptyLibraryOnboarding />
+        ) : (
+          <div className="rounded-2xl bg-[#13151c] border border-white/[0.07] p-12 text-center space-y-3">
+            <Music2 className="w-10 h-10 text-[#4b5563] mx-auto" />
+            <div className="text-base font-medium text-[#f3efe6]">{t.nothingFound}</div>
+            <p className="text-sm text-[#9ca3af]">{t.nothingFoundSub}</p>
+            <button
+              type="button"
+              onClick={handleReset}
+              className="px-4 py-2 rounded-xl bg-[#d95d4e] text-white text-sm font-medium hover:bg-[#c84d3e] transition-colors"
+            >
+              {t.resetAllFilters}
+            </button>
+          </div>
+        )
       ) : (
-        <div className={`space-y-3 transition-opacity duration-200 ${isRefreshing ? 'opacity-75' : 'opacity-100'}`}>
+        <div
+          className={`${
+            density === 'compact' ? 'space-y-1.5' : 'space-y-3'
+          } transition-opacity duration-200 ${isRefreshing ? 'opacity-75' : 'opacity-100'}`}
+        >
           {filters.sortBy === 'rating' &&
             filters.sortDir === 'desc' &&
             hasAnyTiedRating(visibleSongs) && (
@@ -254,6 +334,7 @@ export function SongsPage() {
               <SongRow
                 key={song.id}
                 song={song}
+                density={density}
                 showArtist={!selectedArtist}
                 canMoveUp={canUp}
                 canMoveDown={canDown}

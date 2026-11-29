@@ -159,12 +159,14 @@ export interface SongDTO {
   created_at: string;
   rating: number | null;
   rank_order: number | null;
+  rated_at?: string | null;
   rating_updated_at: string | null;
   note: string;
   note_updated_at: string | null;
   releases: LinkedReleaseSummary[];
   best_of_releases: BestReleaseBadge[];
   friend_ratings?: FriendSongRating[];
+  is_standalone?: boolean;
 }
 
 export interface ReleaseDTO {
@@ -186,6 +188,7 @@ export interface ReleaseDTO {
   verification_note: string | null;
   created_at: string;
   rating: number | null;
+  rated_at?: string | null;
   rating_updated_at: string | null;
   note: string;
   note_updated_at: string | null;

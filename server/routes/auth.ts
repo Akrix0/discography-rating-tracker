@@ -191,7 +191,6 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
     if (Number(userId) === getAdminUserId() && email === getAdminEmail()) {
       await db.run('UPDATE users SET is_admin = 1 WHERE id = ?', [userId]);
     }
-    await attachDefaultArtistsForUser(db, userId);
     await createSessionForUser(db, userId, req, res);
 
     const created = await db.get<Record<string, unknown>>('SELECT * FROM users WHERE id = ?', [userId]);

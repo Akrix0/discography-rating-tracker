@@ -28,44 +28,18 @@ import type {
   VisibilityMode,
 } from '../types';
 import { RatingInteractions } from '../components/RatingInteractions';
-
-async function resizeImageToDataUrl(file: File): Promise<string> {
-  const bitmapUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const i = new Image();
-      i.onload = () => resolve(i);
-      i.onerror = () => reject(new Error('Invalid image file'));
-      i.src = bitmapUrl;
-    });
-
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas unsupported');
-
-    const minSide = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
-    const sx = ((img.naturalWidth || img.width) - minSide) / 2;
-    const sy = ((img.naturalHeight || img.height) - minSide) / 2;
-    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-
-    const webp = canvas.toDataURL('image/webp', 0.84);
-    if (webp.startsWith('data:image/webp') && webp.length <= 135_000) return webp;
-    return canvas.toDataURL('image/jpeg', 0.82);
-  } finally {
-    URL.revokeObjectURL(bitmapUrl);
-  }
-}
+import { ProfileRatingsView } from '../components/ProfileRatingsView';
+import { AvatarCropModal } from '../components/AvatarCropModal';
 
 export function ProfilePage() {
   const { user, refreshMe } = useAuth();
-  const { t, lang } = usePreferences();
+  const { t } = usePreferences();
 
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [bio, setBio] = useState(user?.bio || '');
   const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl || '');
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [deletingAvatar, setDeletingAvatar] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -153,17 +127,39 @@ export function ProfilePage() {
     return () => window.clearTimeout(timer);
   }, [activeTab, searchQuery, runSearch]);
 
-  const handleAvatarFile = async (file: File | undefined) => {
+  const handleAvatarFile = (file: File | undefined) => {
     if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setProfileMsg({ type: 'err', text: t.avatarTooBigErr });
+      return;
+    }
+    setProfileMsg(null);
+    setCropFile(file);
+  };
+
+  const handleConfirmAvatarCrop = async (blob: Blob) => {
+    const res = await api.uploadAvatar(blob);
+    setAvatarUrl(res.avatarUrl);
+    await refreshMe();
+    setProfileMsg({ type: 'ok', text: t.avatarUploadedMsg });
+  };
+
+  const handleDeleteAvatar = async () => {
+    if (!avatarUrl) return;
+    setDeletingAvatar(true);
+    setProfileMsg(null);
     try {
-      const dataUrl = await resizeImageToDataUrl(file);
-      setAvatarUrl(dataUrl);
-      setProfileMsg(null);
+      await api.deleteAvatar();
+      setAvatarUrl('');
+      await refreshMe();
+      setProfileMsg({ type: 'ok', text: t.avatarDeletedMsg });
     } catch (err) {
       setProfileMsg({
         type: 'err',
         text: err instanceof Error ? err.message : t.errorText,
       });
+    } finally {
+      setDeletingAvatar(false);
     }
   };
 
@@ -418,10 +414,15 @@ export function ProfilePage() {
                 {avatarUrl && (
                   <button
                     type="button"
-                    onClick={() => setAvatarUrl('')}
-                    className="h-9 px-3 rounded-xl bg-white/[0.04] hover:bg-[#d95d4e]/20 border border-white/10 text-xs text-[#9ca3af] hover:text-[#e87c6f] inline-flex items-center gap-1.5 transition-colors"
+                    disabled={deletingAvatar}
+                    onClick={() => void handleDeleteAvatar()}
+                    className="h-9 px-3 rounded-xl bg-white/[0.04] hover:bg-[#d95d4e]/20 border border-white/10 text-xs text-[#9ca3af] hover:text-[#e87c6f] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    {deletingAvatar ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
                     <span>{t.removeAvatarBtn}</span>
                   </button>
                 )}
@@ -431,17 +432,19 @@ export function ProfilePage() {
                 type="text"
                 value={avatarUrl.startsWith('data:') ? '' : avatarUrl}
                 onChange={(e) => setAvatarUrl(e.target.value)}
-                placeholder={
-                  avatarUrl.startsWith('data:')
-                    ? lang === 'uk'
-                      ? 'Завантажено власне фото (вставте URL щоб замінити)'
-                      : 'Custom photo uploaded (paste URL to replace)'
-                    : t.avatarUrlPlaceholder
-                }
+                placeholder={t.avatarUrlPlaceholder}
                 className="w-full h-9 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-xs text-[#f3efe6] placeholder:text-[#6b7280] focus:outline-none focus:border-[#e09f5a]"
               />
             </div>
           </div>
+
+          {cropFile && (
+            <AvatarCropModal
+              file={cropFile}
+              onClose={() => setCropFile(null)}
+              onConfirm={handleConfirmAvatarCrop}
+            />
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -722,61 +725,53 @@ export function ProfilePage() {
               {t.noSharedItems}
             </div>
           ) : (
-            <div className="space-y-4">
-              {myRatingsData.ratedSongs.slice(0, 20).map((song) => (
-                <div
-                  key={`my-song-${song.id}`}
-                  className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.07] p-3.5 space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[11px] font-semibold text-[#e09f5a]">{song.artist_name}</span>
-                      <div className="text-sm font-semibold text-[#f3efe6] truncate">{song.title}</div>
-                    </div>
-                    {song.rating !== null && (
-                      <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-lg bg-[#5fb38e]/15 text-[#5fb38e] border border-[#5fb38e]/30 shrink-0">
-                        {song.rating}/100
-                      </span>
-                    )}
+            <div className="space-y-6">
+              {user && (
+                <ProfileRatingsView
+                  ownerId={user.id}
+                  songs={myRatingsData.ratedSongs}
+                  releases={myRatingsData.ratedReleases}
+                  canViewRatings
+                  canViewNotes
+                />
+              )}
+              {myRatingsData.ratedReleases.length > 0 && (
+                <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#9ca3af]">
+                    {t.releasesRatedTab} ({myRatingsData.ratedReleases.length})
                   </div>
-                  {song.rating !== null && user && (
-                    <RatingInteractions
-                      ownerId={user.id}
-                      targetType="song"
-                      targetId={song.id}
-                      initialReactions={song.reactions || []}
-                      initialCommentCount={song.commentCount || 0}
-                    />
-                  )}
-                </div>
-              ))}
-              {myRatingsData.ratedReleases.slice(0, 12).map((rel) => (
-                <div
-                  key={`my-rel-${rel.id}`}
-                  className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.07] p-3.5 space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[11px] font-semibold text-[#e09f5a]">{rel.artist_name}</span>
-                      <div className="text-sm font-semibold text-[#f3efe6] truncate">{rel.title}</div>
-                    </div>
-                    {rel.rating !== null && (
-                      <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-lg bg-[#e09f5a]/15 text-[#e09f5a] border border-[#e09f5a]/30 shrink-0">
-                        {rel.rating}/100
-                      </span>
-                    )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {myRatingsData.ratedReleases.slice(0, 12).map((rel) => (
+                      <div
+                        key={`my-rel-${rel.id}`}
+                        className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.07] p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[11px] font-semibold text-[#e09f5a]">{rel.artist_name}</span>
+                            <div className="text-sm font-semibold text-[#f3efe6] truncate">{rel.title}</div>
+                          </div>
+                          {rel.rating !== null && (
+                            <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-lg bg-[#e09f5a]/15 text-[#e09f5a] border border-[#e09f5a]/30 shrink-0">
+                              {rel.rating}/100
+                            </span>
+                          )}
+                        </div>
+                        {rel.rating !== null && user && (
+                          <RatingInteractions
+                            ownerId={user.id}
+                            targetType="release"
+                            targetId={rel.id}
+                            initialReactions={rel.reactions || []}
+                            initialCommentCount={rel.commentCount || 0}
+                            inlineCompact
+                          />
+                        )}
+                      </div>
+                    ))}
                   </div>
-                  {rel.rating !== null && user && (
-                    <RatingInteractions
-                      ownerId={user.id}
-                      targetType="release"
-                      targetId={rel.id}
-                      initialReactions={rel.reactions || []}
-                      initialCommentCount={rel.commentCount || 0}
-                    />
-                  )}
                 </div>
-              ))}
+              )}
             </div>
           )
         ) : loadingSocial ? (

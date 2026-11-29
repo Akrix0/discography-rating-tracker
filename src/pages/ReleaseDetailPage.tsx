@@ -19,7 +19,12 @@ import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS, RELEASE_TYPE_I18N } from '../i18n/translations';
 import { CATEGORY_META, type ReleaseDetail } from '../types';
 import { RatingControl } from '../components/RatingControl';
-import { SongRow } from '../components/SongRow';
+import {
+  SongRow,
+  getSavedSongDensity,
+  saveSongDensity,
+  type SongDensity,
+} from '../components/SongRow';
 import { Tooltip } from '../components/Tooltip';
 import { btnSecondary } from '../components/ui/buttonStyles';
 
@@ -33,6 +38,7 @@ export function ReleaseDetailPage() {
   const [showAlbumPlayer, setShowAlbumPlayer] = useState(false);
   const [bestTrackBusyId, setBestTrackBusyId] = useState<number | null>(null);
   const [hideBusy, setHideBusy] = useState(false);
+  const [density, setDensity] = useState<SongDensity>(getSavedSongDensity);
 
   const loadRelease = useCallback(async () => {
     if (!idOrSlug) return;
@@ -371,21 +377,49 @@ export function ReleaseDetailPage() {
 
       <section className="space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h2 className="font-display text-xl font-bold text-[#f3efe6]">
-            {t.tracklistTitle(release.tracks.length)}
-          </h2>
-          {isMultiDisc && (
-            <span className="text-xs font-medium text-[#9ca3af] font-mono-num">
-              {t.discsCount(discGroups.length)}
-            </span>
-          )}
+          <div className="flex items-center gap-3 flex-wrap">
+            <h2 className="font-display text-xl font-bold text-[#f3efe6]">
+              {t.tracklistTitle(release.tracks.length)}
+            </h2>
+            {isMultiDisc && (
+              <span className="text-xs font-medium text-[#9ca3af] font-mono-num">
+                {t.discsCount(discGroups.length)}
+              </span>
+            )}
+          </div>
+
+          <div
+            role="group"
+            aria-label={t.densityLabel}
+            className="inline-flex rounded-lg bg-[#13151c] p-0.5 border border-white/10"
+          >
+            {(['compact', 'detailed'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => {
+                  setDensity(mode);
+                  saveSongDensity(mode);
+                }}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  density === mode
+                    ? 'bg-[#e09f5a] text-[#0b0c10]'
+                    : 'text-[#9ca3af] hover:text-[#f3efe6]'
+                }`}
+              >
+                {mode === 'compact' ? t.densityCompact : t.densityDetailed}
+              </button>
+            ))}
+          </div>
         </div>
         {(() => {
+          const listGapClass = density === 'compact' ? 'space-y-1.5' : 'space-y-3';
           const renderSongRow = (track: (typeof release.tracks)[number]) => (
             <SongRow
               key={`${track.id}-${track.disc_number}-${track.track_number}`}
               song={track}
               trackNumber={track.track_number}
+              density={density}
               currentReleaseId={release.id}
               isBestTrackOnCurrentRelease={release.best_song_id === track.id}
               bestTrackBusy={bestTrackBusyId === track.id}
@@ -394,7 +428,7 @@ export function ReleaseDetailPage() {
             />
           );
           if (!isMultiDisc) {
-            return <div className="space-y-3">{release.tracks.map(renderSongRow)}</div>;
+            return <div className={listGapClass}>{release.tracks.map(renderSongRow)}</div>;
           }
           return (
             <div className="space-y-6">
@@ -410,7 +444,7 @@ export function ReleaseDetailPage() {
                       {t.discTracksCount(group.tracks.length)}
                     </span>
                   </div>
-                  <div className="space-y-3">{group.tracks.map(renderSongRow)}</div>
+                  <div className={listGapClass}>{group.tracks.map(renderSongRow)}</div>
                 </div>
               ))}
             </div>

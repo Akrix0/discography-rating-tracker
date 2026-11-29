@@ -8,6 +8,7 @@ import { PreferencesProvider, usePreferences } from './context/PreferencesContex
 import { GlobalMiniPlayer } from './components/GlobalMiniPlayer';
 import { Navbar } from './components/Navbar';
 import { AddArtistModal } from './components/AddArtistModal';
+import { QuickRateTrackModal } from './components/QuickRateTrackModal';
 import { PresenceTracker } from './components/PresenceTracker';
 import { ArtistsHubPage } from './pages/ArtistsHubPage';
 import { ArtistDashboardPage } from './pages/ArtistDashboardPage';
@@ -56,6 +57,7 @@ function AppRoutes() {
           <div className="min-h-screen flex flex-col">
             <Navbar />
             <AddArtistModal />
+            <QuickRateTrackModal />
 
             <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8">
               <Routes>

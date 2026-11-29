@@ -12,6 +12,9 @@ interface ArtistContextValue {
   isAddModalOpen: boolean;
   openAddModal: () => void;
   closeAddModal: () => void;
+  isQuickRateModalOpen: boolean;
+  openQuickRateModal: () => void;
+  closeQuickRateModal: () => void;
 }
 
 const ArtistContext = createContext<ArtistContextValue | null>(null);
@@ -27,6 +30,7 @@ export function ArtistProvider({ children }: { children: ReactNode }) {
     return Number.isInteger(num) && num > 0 ? num : null;
   });
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isQuickRateModalOpen, setIsQuickRateModalOpen] = useState(false);
 
   const setSelectedArtistId = useCallback((id: number | null) => {
     setSelectedArtistIdState(id);
@@ -55,6 +59,8 @@ export function ArtistProvider({ children }: { children: ReactNode }) {
 
   const openAddModal = useCallback(() => setIsAddModalOpen(true), []);
   const closeAddModal = useCallback(() => setIsAddModalOpen(false), []);
+  const openQuickRateModal = useCallback(() => setIsQuickRateModalOpen(true), []);
+  const closeQuickRateModal = useCallback(() => setIsQuickRateModalOpen(false), []);
 
   const selectedArtist =
     selectedArtistId !== null ? artists.find((a) => a.id === selectedArtistId) ?? null : null;
@@ -71,6 +77,9 @@ export function ArtistProvider({ children }: { children: ReactNode }) {
         isAddModalOpen,
         openAddModal,
         closeAddModal,
+        isQuickRateModalOpen,
+        openQuickRateModal,
+        closeQuickRateModal,
       }}
     >
       {children}

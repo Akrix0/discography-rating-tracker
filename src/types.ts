@@ -222,12 +222,14 @@ export interface Song {
   created_at: string;
   rating: number | null;
   rank_order: number | null;
+  rated_at?: string | null;
   rating_updated_at: string | null;
   note: string;
   note_updated_at: string | null;
   releases: LinkedReleaseSummary[];
   best_of_releases: BestReleaseBadge[];
   friend_ratings?: FriendSongRating[];
+  is_standalone?: boolean;
 }
 
 export interface Release {
@@ -249,6 +251,7 @@ export interface Release {
   verification_note: string | null;
   created_at: string;
   rating: number | null;
+  rated_at?: string | null;
   rating_updated_at: string | null;
   note: string;
   note_updated_at: string | null;
@@ -422,19 +425,8 @@ export interface SocialOverviewResponse {
   privacy: PrivacySettings;
 }
 
-export type ReactionKey =
-  | 'heart'
-  | 'fire'
-  | 'thumbs_up'
-  | 'laugh'
-  | 'mind_blown'
-  | 'broken_heart';
-
-export interface ReactionSummary {
-  emoji: ReactionKey;
-  count: number;
-  reacted: boolean;
-}
+import type { ReactionKey, ReactionSummary } from './components/AppleEmoji';
+export type { ReactionKey, ReactionSummary };
 
 export interface RatingCommentAuthor {
   id: number;
@@ -513,13 +505,19 @@ export interface PublicRatedSong {
   spotify_url: string | null;
   artist_id: number;
   artist_name: string;
+  release_id?: number | null;
   release_title: string | null;
   release_slug: string | null;
+  release_year?: number | null;
+  release_cover_url?: string | null;
+  release_total_tracks?: number;
+  isStandalone?: boolean;
   rating: number | null;
   note: string | null;
   best_of_releases: BestReleaseBadge[];
   reactions?: ReactionSummary[];
   commentCount?: number;
+  ratedAt?: string | null;
   updatedAt: string;
 }
 
@@ -539,7 +537,24 @@ export interface PublicRatedRelease {
   best_song_title: string | null;
   reactions?: ReactionSummary[];
   commentCount?: number;
+  ratedAt?: string | null;
   updatedAt: string;
+}
+
+export interface ExternalTrackCandidate {
+  title: string;
+  artistName: string;
+  artistImageUrl: string | null;
+  artistSpotifyId: string | null;
+  artistSpotifyUrl: string | null;
+  albumTitle: string | null;
+  albumYear: number | null;
+  coverUrl: string | null;
+  durationMs: number | null;
+  spotifyId: string | null;
+  spotifyUrl: string | null;
+  isExplicit: boolean;
+  source: string;
 }
 
 export interface PublicUserProfileResponse {
