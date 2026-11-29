@@ -332,7 +332,9 @@ export interface FilterState {
 export interface AdminVisitorSession {
   visitorIdShort: string;
   userId: number | null;
+  slug: string | null;
   displayName: string | null;
+  avatarUrl: string | null;
   email: string | null;
   isAdmin: boolean;
   currentPath: string;
@@ -349,8 +351,10 @@ export interface AdminVisitorSession {
 
 export interface AdminUserActivity {
   id: number;
+  slug: string;
   email: string;
   displayName: string;
+  avatarUrl: string | null;
   isAdmin: boolean;
   isOnline: boolean;
   lastSeenAt: string | null;
@@ -365,6 +369,39 @@ export interface AdminUserActivity {
   os: string | null;
   country: string | null;
   createdAt: string;
+}
+
+export type AdminActivityType =
+  | 'song_rating'
+  | 'release_rating'
+  | 'comment'
+  | 'add_artist'
+  | 'follow'
+  | 'page_visit';
+
+export interface AdminActivityItem {
+  id: string;
+  type: AdminActivityType;
+  userId: number;
+  userSlug: string;
+  userDisplayName: string;
+  userAvatarUrl: string | null;
+  targetTitle: string | null;
+  targetSub: string | null;
+  rating: number | null;
+  path: string | null;
+  createdAt: string;
+}
+
+export interface AdminUserActivityDetailResponse {
+  user: {
+    id: number;
+    slug: string;
+    displayName: string;
+    email: string;
+    avatarUrl: string | null;
+  };
+  events: AdminActivityItem[];
 }
 
 export interface AdminAnalyticsResponse {
@@ -389,6 +426,7 @@ export interface AdminAnalyticsResponse {
   dailySeries: { date: string; uniqueVisitors: number; pageViews: number }[];
   users: AdminUserActivity[];
   recentVisitors: AdminVisitorSession[];
+  recentActivity: AdminActivityItem[];
   breakdowns: {
     devices: { label: string; count: number }[];
     browsers: { label: string; count: number }[];

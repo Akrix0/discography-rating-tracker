@@ -1,11 +1,18 @@
 import express, { type Request } from 'express';
 import type { Db } from '../db.ts';
-import { requireAdmin } from './auth.ts';
 import {
+  ADMIN_UNLOCK_COOKIE_NAME,
+  requireAdmin,
+  requireAdminUnlocked,
+} from './auth.ts';
+import {
+  createAdminUnlockCookieValue,
   createRateLimiter,
   generateSecureToken,
   hashIpForAnalytics,
   isStrictAdminRow,
+  verifyAdminPanelPassword,
+  verifyAdminUnlockCookieValue,
 } from '../services/security.ts';
 
 export const VISITOR_COOKIE_NAME = 'dtr_vid';
@@ -196,7 +203,222 @@ export function createPresenceRouter(getDbFn: () => Promise<Db>) {
 export function createAdminRouter(getDbFn: () => Promise<Db>) {
   const router = express.Router();
 
-  router.get('/analytics', requireAdmin(getDbFn), async (_req, res) => {
+  const adminUnlockLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 12,
+    message: 'Забагато невдалих спроб. Зачекайте 15 хвилин.',
+  });
+
+  router.get('/session', requireAdmin(getDbFn), (req, res) => {
+    const token = req.cookies?.[ADMIN_UNLOCK_COOKIE_NAME];
+    const verified = verifyAdminUnlockCookieValue(token, req.user!.id);
+    res.json({
+      unlocked: verified.valid,
+      expiresAt: verified.expiresAt,
+    });
+  });
+
+  router.post('/unlock', requireAdmin(getDbFn), adminUnlockLimiter, (req, res) => {
+    const candidate = String(req.body?.password || '');
+    if (!verifyAdminPanelPassword(candidate)) {
+      res.status(401).json({ error: 'Невірний пароль адмін-панелі.' });
+      return;
+    }
+    const ttlMs = 6 * 60 * 60 * 1000;
+    const { value, expiresAt } = createAdminUnlockCookieValue(req.user!.id, ttlMs);
+    res.cookie(ADMIN_UNLOCK_COOKIE_NAME, value, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: ttlMs,
+      path: '/api/admin',
+    });
+    res.json({ ok: true, unlocked: true, expiresAt });
+  });
+
+  router.post('/lock', requireAdmin(getDbFn), (_req, res) => {
+    res.clearCookie(ADMIN_UNLOCK_COOKIE_NAME, { path: '/api/admin' });
+    res.json({ ok: true, unlocked: false });
+  });
+
+  async function queryUserActivity(
+    db: Db,
+    targetUserId?: number,
+    perSourceLimit = 15,
+    totalLimit = 40
+  ) {
+    const userFilter = targetUserId !== undefined ? 'WHERE u.id = ?' : '';
+    const args = targetUserId !== undefined ? [targetUserId, perSourceLimit] : [perSourceLimit];
+
+    const [songRatingRows, releaseRatingRows, commentRows, addArtistRows, followRows, visitRows] =
+      await Promise.all([
+        db.all<Record<string, unknown>>(
+          `SELECT
+            sr.user_id, u.slug AS user_slug, u.display_name, u.avatar_url,
+            s.id AS target_id, s.title AS target_title, a.name AS target_sub,
+            sr.rating, COALESCE(sr.rated_at, sr.updated_at) AS created_at
+           FROM song_ratings sr
+           JOIN users u ON u.id = sr.user_id
+           JOIN songs s ON s.id = sr.song_id
+           JOIN artists a ON a.id = s.artist_id
+           ${userFilter ? `${userFilter} AND sr.rating IS NOT NULL` : 'WHERE sr.rating IS NOT NULL'}
+           ORDER BY COALESCE(sr.rated_at, sr.updated_at) DESC
+           LIMIT ?`,
+          args
+        ),
+        db.all<Record<string, unknown>>(
+          `SELECT
+            rr.user_id, u.slug AS user_slug, u.display_name, u.avatar_url,
+            r.id AS target_id, r.title AS target_title, a.name AS target_sub,
+            rr.rating, COALESCE(rr.rated_at, rr.updated_at) AS created_at
+           FROM release_ratings rr
+           JOIN users u ON u.id = rr.user_id
+           JOIN releases r ON r.id = rr.release_id
+           JOIN artists a ON a.id = r.artist_id
+           ${userFilter ? `${userFilter} AND rr.rating IS NOT NULL` : 'WHERE rr.rating IS NOT NULL'}
+           ORDER BY COALESCE(rr.rated_at, rr.updated_at) DESC
+           LIMIT ?`,
+          args
+        ),
+        db.all<Record<string, unknown>>(
+          `SELECT
+            rc.author_id AS user_id, u.slug AS user_slug, u.display_name, u.avatar_url,
+            rc.id AS target_id, rc.content AS target_title, owner.slug AS target_sub,
+            rc.created_at
+           FROM rating_comments rc
+           JOIN users u ON u.id = rc.author_id
+           LEFT JOIN users owner ON owner.id = rc.owner_id
+           ${userFilter ? 'WHERE rc.author_id = ?' : ''}
+           ORDER BY rc.created_at DESC
+           LIMIT ?`,
+          args
+        ),
+        db.all<Record<string, unknown>>(
+          `SELECT
+            ua.user_id, u.slug AS user_slug, u.display_name, u.avatar_url,
+            a.id AS target_id, a.name AS target_title,
+            ua.added_at AS created_at
+           FROM user_artists ua
+           JOIN users u ON u.id = ua.user_id
+           JOIN artists a ON a.id = ua.artist_id
+           ${userFilter}
+           ORDER BY ua.added_at DESC
+           LIMIT ?`,
+          args
+        ),
+        db.all<Record<string, unknown>>(
+          `SELECT
+            uf.follower_id AS user_id, u.slug AS user_slug, u.display_name, u.avatar_url,
+            t.id AS target_id, t.display_name AS target_title, t.slug AS target_sub,
+            uf.created_at
+           FROM user_follows uf
+           JOIN users u ON u.id = uf.follower_id
+           JOIN users t ON t.id = uf.following_id
+           ${userFilter ? 'WHERE uf.follower_id = ?' : ''}
+           ORDER BY uf.created_at DESC
+           LIMIT ?`,
+          args
+        ),
+        db.all<Record<string, unknown>>(
+          `SELECT
+            vl.user_id, u.slug AS user_slug, u.display_name, u.avatar_url,
+            vl.id AS target_id, vl.path, vl.device_type || ' • ' || vl.browser AS target_sub,
+            vl.created_at
+           FROM visit_logs vl
+           JOIN users u ON u.id = vl.user_id
+           ${userFilter ? 'WHERE vl.user_id = ?' : ''}
+           ORDER BY vl.created_at DESC
+           LIMIT ?`,
+          args
+        ),
+      ]);
+
+    const events = [
+      ...songRatingRows.map((r) => ({
+        id: `sr-${r.user_id}-${r.target_id}-${r.created_at}`,
+        type: 'song_rating' as const,
+        userId: Number(r.user_id),
+        userSlug: String(r.user_slug || r.user_id),
+        userDisplayName: String(r.display_name || ''),
+        userAvatarUrl: r.avatar_url ? String(r.avatar_url) : null,
+        targetTitle: String(r.target_title || ''),
+        targetSub: r.target_sub ? String(r.target_sub) : null,
+        rating: r.rating !== null ? Number(r.rating) : null,
+        path: null,
+        createdAt: String(r.created_at),
+      })),
+      ...releaseRatingRows.map((r) => ({
+        id: `rr-${r.user_id}-${r.target_id}-${r.created_at}`,
+        type: 'release_rating' as const,
+        userId: Number(r.user_id),
+        userSlug: String(r.user_slug || r.user_id),
+        userDisplayName: String(r.display_name || ''),
+        userAvatarUrl: r.avatar_url ? String(r.avatar_url) : null,
+        targetTitle: String(r.target_title || ''),
+        targetSub: r.target_sub ? String(r.target_sub) : null,
+        rating: r.rating !== null ? Number(r.rating) : null,
+        path: null,
+        createdAt: String(r.created_at),
+      })),
+      ...commentRows.map((r) => ({
+        id: `cm-${r.target_id}`,
+        type: 'comment' as const,
+        userId: Number(r.user_id),
+        userSlug: String(r.user_slug || r.user_id),
+        userDisplayName: String(r.display_name || ''),
+        userAvatarUrl: r.avatar_url ? String(r.avatar_url) : null,
+        targetTitle: String(r.target_title || '').slice(0, 110),
+        targetSub: r.target_sub ? `@${r.target_sub}` : null,
+        rating: null,
+        path: null,
+        createdAt: String(r.created_at),
+      })),
+      ...addArtistRows.map((r) => ({
+        id: `aa-${r.user_id}-${r.target_id}`,
+        type: 'add_artist' as const,
+        userId: Number(r.user_id),
+        userSlug: String(r.user_slug || r.user_id),
+        userDisplayName: String(r.display_name || ''),
+        userAvatarUrl: r.avatar_url ? String(r.avatar_url) : null,
+        targetTitle: String(r.target_title || ''),
+        targetSub: null,
+        rating: null,
+        path: null,
+        createdAt: String(r.created_at),
+      })),
+      ...followRows.map((r) => ({
+        id: `fw-${r.user_id}-${r.target_id}`,
+        type: 'follow' as const,
+        userId: Number(r.user_id),
+        userSlug: String(r.user_slug || r.user_id),
+        userDisplayName: String(r.display_name || ''),
+        userAvatarUrl: r.avatar_url ? String(r.avatar_url) : null,
+        targetTitle: String(r.target_title || ''),
+        targetSub: r.target_sub ? String(r.target_sub) : null,
+        rating: null,
+        path: null,
+        createdAt: String(r.created_at),
+      })),
+      ...visitRows.map((r) => ({
+        id: `vl-${r.target_id}`,
+        type: 'page_visit' as const,
+        userId: Number(r.user_id),
+        userSlug: String(r.user_slug || r.user_id),
+        userDisplayName: String(r.display_name || ''),
+        userAvatarUrl: r.avatar_url ? String(r.avatar_url) : null,
+        targetTitle: String(r.path || '/'),
+        targetSub: r.target_sub ? String(r.target_sub) : null,
+        rating: null,
+        path: String(r.path || '/'),
+        createdAt: String(r.created_at),
+      })),
+    ];
+
+    events.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return events.slice(0, totalLimit);
+  }
+
+  router.get('/analytics', requireAdminUnlocked(getDbFn), async (_req, res) => {
     const db = await getDbFn();
     const now = Date.now();
     const onlineCutoff = new Date(now - ONLINE_WINDOW_MS).toISOString();
@@ -261,8 +483,10 @@ export function createAdminRouter(getDbFn: () => Promise<Db>) {
       db.all<Record<string, unknown>>(
         `SELECT
           vs.*,
-          u.email,
+          u.slug,
           u.display_name,
+          u.avatar_url,
+          u.email,
           u.password_hash,
           u.is_admin
          FROM visitor_sessions vs
@@ -300,8 +524,10 @@ export function createAdminRouter(getDbFn: () => Promise<Db>) {
       db.all<Record<string, unknown>>(
         `SELECT
           vs.*,
-          u.email,
+          u.slug,
           u.display_name,
+          u.avatar_url,
+          u.email,
           u.password_hash,
           u.is_admin
          FROM visitor_sessions vs
@@ -329,6 +555,8 @@ export function createAdminRouter(getDbFn: () => Promise<Db>) {
       ),
     ]);
 
+    const recentActivity = await queryUserActivity(db, undefined, 12, 40);
+
     const dailyMap = new Map(
       dailyRows.map((d) => [
         String(d.day),
@@ -349,12 +577,15 @@ export function createAdminRouter(getDbFn: () => Promise<Db>) {
     const mapVisitor = (r: Record<string, unknown>) => ({
       visitorIdShort: String(r.visitor_id).slice(0, 6),
       userId: r.user_id !== null && r.user_id !== undefined ? Number(r.user_id) : null,
+      slug: r.slug ? String(r.slug) : null,
       displayName: r.display_name ? String(r.display_name) : null,
+      avatarUrl: r.avatar_url ? String(r.avatar_url) : null,
       email: r.email ? String(r.email) : null,
       isAdmin: r.user_id
         ? isStrictAdminRow({
             id: r.user_id,
             email: r.email,
+            slug: r.slug,
             display_name: r.display_name,
             password_hash: r.password_hash,
             is_admin: r.is_admin,
@@ -396,8 +627,10 @@ export function createAdminRouter(getDbFn: () => Promise<Db>) {
         const lastSeenAt = u.last_seen_at ? String(u.last_seen_at) : null;
         return {
           id: Number(u.id),
+          slug: String(u.slug || u.id),
           email: String(u.email),
           displayName: String(u.display_name),
+          avatarUrl: u.avatar_url ? String(u.avatar_url) : null,
           isAdmin: isStrictAdminRow(u),
           isOnline: Boolean(lastSeenAt && lastSeenAt >= onlineCutoff),
           lastSeenAt,
@@ -415,12 +648,46 @@ export function createAdminRouter(getDbFn: () => Promise<Db>) {
         };
       }),
       recentVisitors: recentVisitorRows.map(mapVisitor),
+      recentActivity,
       breakdowns: {
         devices: deviceRows.map((d) => ({ label: String(d.label), count: Number(d.count || 0) })),
         browsers: browserRows.map((b) => ({ label: String(b.label), count: Number(b.count || 0) })),
         countries: countryRows.map((c) => ({ label: String(c.label), count: Number(c.count || 0) })),
         topPaths: topPathRows.map((p) => ({ path: String(p.path), views: Number(p.views || 0) })),
       },
+    });
+  });
+
+  router.get('/users/:id/activity', requireAdminUnlocked(getDbFn), async (req, res) => {
+    const targetUserId = Number(req.params.id);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      res.status(400).json({ error: 'Invalid user ID' });
+      return;
+    }
+    const db = await getDbFn();
+    const userRow = await db.get<{
+      id: number;
+      slug: string | null;
+      display_name: string;
+      email: string;
+      avatar_url: string | null;
+    }>(`SELECT id, slug, display_name, email, avatar_url FROM users WHERE id = ?`, [targetUserId]);
+
+    if (!userRow) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+
+    const events = await queryUserActivity(db, targetUserId, 12, 30);
+    res.json({
+      user: {
+        id: Number(userRow.id),
+        slug: String(userRow.slug || userRow.id),
+        displayName: String(userRow.display_name),
+        email: String(userRow.email),
+        avatarUrl: userRow.avatar_url ? String(userRow.avatar_url) : null,
+      },
+      events,
     });
   });
 

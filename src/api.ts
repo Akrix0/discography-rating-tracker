@@ -224,7 +224,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getAdminSession: () =>
+    request<{ unlocked: boolean; expiresAt: string | null }>('/api/admin/session'),
+  unlockAdminPanel: (password: string) =>
+    request<{ ok: boolean; unlocked: boolean; expiresAt: string }>('/api/admin/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  lockAdminPanel: () =>
+    request<{ ok: boolean; unlocked: boolean }>('/api/admin/lock', { method: 'POST' }),
   getAdminAnalytics: () => request<AdminAnalyticsResponse>('/api/admin/analytics'),
+  getAdminUserActivity: (userId: number) =>
+    request<import('./types').AdminUserActivityDetailResponse>(
+      `/api/admin/users/${userId}/activity`
+    ),
 
   // Social, Friends & Privacy
   getSocialOverview: () => request<SocialOverviewResponse>('/api/social/overview'),

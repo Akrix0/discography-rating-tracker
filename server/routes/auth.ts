@@ -1,21 +1,24 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { allocateUniqueUserSlug, attachDefaultArtistsForUser, type Db } from '../db.ts';
+import { allocateUniqueUserSlug, type Db } from '../db.ts';
 import {
   createRateLimiter,
   DUMMY_SCRYPT_HASH,
   generateSecureToken,
   getAdminEmail,
-  getAdminUserId,
+  getAdminUsername,
   hashPassword,
+  isAdminConfigured,
   isStrictAdminRow,
   sanitizeAvatarInput,
   sha256Hex,
   slugifyNickname,
+  verifyAdminUnlockCookieValue,
   verifyPassword,
 } from '../services/security.ts';
 import type { UserDTO, VisibilityMode } from '../types.ts';
 
 export const SESSION_COOKIE_NAME = 'dtr_session';
+export const ADMIN_UNLOCK_COOKIE_NAME = 'dtr_admin_unlock';
 const SESSION_TTL_DAYS = 30;
 const MAX_EMAIL_LEN = 254;
 const MAX_PASSWORD_LEN = 256;
@@ -128,7 +131,7 @@ export function requireAdmin(getDbFn: () => Promise<Db>) {
       }
       const db = await getDbFn();
       const row = await db.get<Record<string, unknown>>(
-        `SELECT id, email, display_name, password_hash, is_admin FROM users WHERE id = ?`,
+        `SELECT id, email, slug, display_name, password_hash, is_admin FROM users WHERE id = ?`,
         [req.user.id]
       );
       if (!isStrictAdminRow(row)) {
@@ -139,6 +142,24 @@ export function requireAdmin(getDbFn: () => Promise<Db>) {
     } catch (err) {
       next(err);
     }
+  };
+}
+
+export function requireAdminUnlocked(getDbFn: () => Promise<Db>) {
+  const adminCheck = requireAdmin(getDbFn);
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    await adminCheck(req, res, () => {
+      const token = req.cookies?.[ADMIN_UNLOCK_COOKIE_NAME];
+      const verified = verifyAdminUnlockCookieValue(token, req.user!.id);
+      if (!verified.valid) {
+        res.status(403).json({
+          error: 'Введіть пароль адміністратора для доступу до панелі.',
+          code: 'ADMIN_LOCKED',
+        });
+        return;
+      }
+      next();
+    });
   };
 }
 
@@ -188,7 +209,12 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
     const userId = ins.lastInsertRowid;
     const slug = await allocateUniqueUserSlug(db, displayName.slice(0, 60), userId);
     await db.run('UPDATE users SET slug = ? WHERE id = ?', [slug, userId]);
-    if (Number(userId) === getAdminUserId() && email === getAdminEmail()) {
+    if (
+      isAdminConfigured() &&
+      email === getAdminEmail() &&
+      (slug.toLowerCase() === getAdminUsername() ||
+        displayName.trim().toLowerCase() === getAdminUsername())
+    ) {
       await db.run('UPDATE users SET is_admin = 1 WHERE id = ?', [userId]);
     }
     await createSessionForUser(db, userId, req, res);
@@ -254,6 +280,7 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
     }
     await db.run('DELETE FROM sessions WHERE expires_at <= ?', [new Date().toISOString()]);
     res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    res.clearCookie(ADMIN_UNLOCK_COOKIE_NAME, { path: '/api/admin' });
     res.json({ ok: true });
   });
 

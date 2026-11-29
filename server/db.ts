@@ -7,7 +7,8 @@ import {
   decryptText,
   encryptText,
   getAdminEmail,
-  getAdminUserId,
+  getAdminUsername,
+  isAdminConfigured,
   slugifyNickname,
 } from './services/security.ts';
 
@@ -530,11 +531,21 @@ async function createSchema(db: Db): Promise<void> {
     await db.run('UPDATE users SET slug = ? WHERE id = ?', [allocated, Number(u.id)]);
   }
 
-  // Strictly enforce admin flag for the single configured owner account only
-  await db.run(
-    `UPDATE users SET is_admin = CASE WHEN id = ? AND lower(email) = ? THEN 1 ELSE 0 END`,
-    [getAdminUserId(), getAdminEmail()]
-  );
+  // Strictly enforce admin flag for the configured owner account (email + username)
+  if (isAdminConfigured()) {
+    await db.run(
+      `UPDATE users
+       SET is_admin = CASE
+         WHEN lower(email) = ?
+           AND (lower(COALESCE(slug, '')) = ? OR lower(display_name) = ?)
+         THEN 1
+         ELSE 0
+       END`,
+      [getAdminEmail(), getAdminUsername(), getAdminUsername()]
+    );
+  } else {
+    await db.run(`UPDATE users SET is_admin = 0`);
+  }
 
   // Reclassify Spotify Singles from EPs to Singles if previously misclassified by track count
   await db.run(

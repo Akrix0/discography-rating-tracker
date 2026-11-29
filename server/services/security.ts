@@ -185,27 +185,91 @@ export function createRateLimiter(opts: {
   };
 }
 
-export function getAdminUserId(): number {
-  return Number(process.env.ADMIN_USER_ID || 1);
+export function getAdminEmail(): string {
+  return (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 }
 
-export function getAdminEmail(): string {
-  return (process.env.ADMIN_EMAIL || 'romankits08@gmail.com').trim().toLowerCase();
+export function getAdminUsername(): string {
+  return (process.env.ADMIN_USERNAME || '').trim().replace(/^@/, '').toLowerCase();
+}
+
+export function getAdminPassword(): string {
+  return (process.env.ADMIN_PASSWORD || '').trim();
+}
+
+export function isAdminConfigured(): boolean {
+  return Boolean(getAdminEmail() && getAdminUsername() && getAdminPassword());
 }
 
 /**
- * Multi-layer admin verification: requires explicit DB flag, configured user ID,
- * configured lowercase email, an active password hash, and optional display name match.
+ * Multi-layer admin verification: strictly requires ADMIN_EMAIL, ADMIN_USERNAME,
+ * and ADMIN_PASSWORD to be configured in env, plus matching email and username (slug or displayName).
  */
 export function isStrictAdminRow(row: Record<string, unknown> | undefined | null): boolean {
-  if (!row) return false;
-  if (Number(row.is_admin) !== 1) return false;
-  if (Number(row.id) !== getAdminUserId()) return false;
-  if (String(row.email || '').trim().toLowerCase() !== getAdminEmail()) return false;
+  if (!row || !isAdminConfigured()) return false;
   if (!row.password_hash) return false;
-  const requiredName = process.env.ADMIN_DISPLAY_NAME?.trim();
-  if (requiredName && String(row.display_name || '') !== requiredName) return false;
-  return true;
+  if (String(row.email || '').trim().toLowerCase() !== getAdminEmail()) return false;
+  const expectedUser = getAdminUsername();
+  const rowSlug = String(row.slug || '').trim().toLowerCase();
+  const rowDisplay = String(row.display_name || '').trim().toLowerCase();
+  return rowSlug === expectedUser || rowDisplay === expectedUser;
+}
+
+export function verifyAdminPanelPassword(candidate: string): boolean {
+  const expected = getAdminPassword();
+  const clean = String(candidate || '');
+  if (!expected || !clean) return false;
+  const a = crypto.createHash('sha256').update(clean).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function getAdminUnlockSigningSecret(): Buffer {
+  return crypto
+    .createHash('sha256')
+    .update(getEncryptionKeyBuffer())
+    .update(`:${getAdminPassword()}`)
+    .digest();
+}
+
+export function createAdminUnlockCookieValue(
+  userId: number,
+  ttlMs = 6 * 60 * 60 * 1000
+): { value: string; expiresAt: string } {
+  const expMs = Date.now() + ttlMs;
+  const payload = `${userId}.${expMs}`;
+  const sig = crypto
+    .createHmac('sha256', getAdminUnlockSigningSecret())
+    .update(payload)
+    .digest('hex');
+  return {
+    value: `${payload}.${sig}`,
+    expiresAt: new Date(expMs).toISOString(),
+  };
+}
+
+export function verifyAdminUnlockCookieValue(
+  cookieVal: string | undefined,
+  expectedUserId: number
+): { valid: boolean; expiresAt: string | null } {
+  if (!cookieVal || !isAdminConfigured()) return { valid: false, expiresAt: null };
+  const parts = String(cookieVal).split('.');
+  if (parts.length !== 3) return { valid: false, expiresAt: null };
+  const [uidStr, expStr, sigHex] = parts;
+  const uid = Number(uidStr);
+  const expMs = Number(expStr);
+  if (!Number.isInteger(uid) || uid !== expectedUserId || !Number.isFinite(expMs) || expMs <= Date.now()) {
+    return { valid: false, expiresAt: null };
+  }
+  const expectedSig = crypto
+    .createHmac('sha256', getAdminUnlockSigningSecret())
+    .update(`${uidStr}.${expStr}`)
+    .digest('hex');
+  const a = Buffer.from(sigHex, 'hex');
+  const b = Buffer.from(expectedSig, 'hex');
+  if (a.length !== b.length || a.length === 0) return { valid: false, expiresAt: null };
+  if (!crypto.timingSafeEqual(a, b)) return { valid: false, expiresAt: null };
+  return { valid: true, expiresAt: new Date(expMs).toISOString() };
 }
 
 export function hashIpForAnalytics(ip: string): string {
