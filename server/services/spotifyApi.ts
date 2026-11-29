@@ -194,21 +194,42 @@ export async function fetchFullArtistCatalogSpotifyApi(
   const results: RawSpotifyApiAlbum[] = [];
   for (let i = 0; i < albumIds.length; i += 20) {
     const batch = albumIds.slice(i, i + 20);
-    const data = await spotifyGet<{
-      albums?: {
-        id: string;
-        name: string;
-        album_type: string;
-        release_date: string | null;
-        images: { url: string; width: number }[];
-        tracks?: {
-          items?: SpotifyTrackItem[];
-          next?: string | null;
-        };
-      }[];
-    }>(db, `https://api.spotify.com/v1/albums?ids=${batch.join(',')}`, userId);
+    type FullAlbum = {
+      id: string;
+      name: string;
+      album_type: string;
+      release_date: string | null;
+      images: { url: string; width: number }[];
+      tracks?: {
+        items?: SpotifyTrackItem[];
+        next?: string | null;
+      };
+    };
+    let fetchedAlbums: FullAlbum[] = [];
+    try {
+      const data = await spotifyGet<{ albums?: FullAlbum[] }>(
+        db,
+        `https://api.spotify.com/v1/albums?ids=${batch.join(',')}`,
+        userId
+      );
+      fetchedAlbums = (data.albums || []).filter(Boolean);
+    } catch (err) {
+      // Batch endpoint is removed/forbidden for Development Mode apps — fetch albums one by one.
+      if (!(err instanceof Error) || !/Spotify API (400|403|404)/.test(err.message)) throw err;
+      let lastErr: unknown = err;
+      for (const id of batch) {
+        try {
+          fetchedAlbums.push(
+            await spotifyGet<FullAlbum>(db, `https://api.spotify.com/v1/albums/${id}`, userId)
+          );
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (fetchedAlbums.length === 0) throw lastErr;
+    }
 
-    for (const alb of data.albums || []) {
+    for (const alb of fetchedAlbums) {
       if (!alb) continue;
       const allTrackItems: SpotifyTrackItem[] = [...(alb.tracks?.items || [])];
       let nextTracksUrl: string | null = alb.tracks?.next || null;

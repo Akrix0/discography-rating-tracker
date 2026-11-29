@@ -121,6 +121,8 @@ export const UI_TEXT = {
     cancel: 'Скасувати',
     collectBtn: 'Зібрати дискографію',
     tryAgain: 'Спробувати ще раз',
+    importOtherSources: 'Завантажити з інших джерел',
+    spotifyApiFailedHint: 'Spotify API зараз недоступний для вашого ключа. Спробуйте ще раз або завантажте дискографію з MusicBrainz, Deezer та iTunes.',
     processedReleases: (p: number, t: number) => `Оброблено релізів: ${p} / ${t}`,
     addedSuccess: (name: string, rels: number, songs: number) =>
       `Додано ${name}: релізів (${rels}), нових пісень (${songs}). Відкриваємо дашборд…`,
@@ -661,6 +663,8 @@ export const UI_TEXT = {
     cancel: 'Cancel',
     collectBtn: 'Import Discography',
     tryAgain: 'Try again',
+    importOtherSources: 'Import from other sources',
+    spotifyApiFailedHint: 'The Spotify API is currently unavailable for your key. Try again, or import the discography from MusicBrainz, Deezer and iTunes.',
     processedReleases: (p: number, t: number) => `Processed releases: ${p} / ${t}`,
     addedSuccess: (name: string, rels: number, songs: number) =>
       `Added ${name}: ${rels} releases, ${songs} new songs. Opening dashboard…`,

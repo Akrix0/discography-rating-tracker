@@ -102,6 +102,7 @@ export interface ImportJobStatus {
   addedReleases?: number;
   addedSongs?: number;
   error?: string;
+  errorCode?: 'SPOTIFY_API_FAILED';
 }
 
 export interface BestReleaseBadge {

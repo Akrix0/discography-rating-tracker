@@ -101,6 +101,7 @@ export const api = {
     itunesId?: string | null;
     imageUrl?: string | null;
     prefs: ImportPreferences;
+    skipSpotifyApi?: boolean;
   }) =>
     request<{ jobId: string }>('/api/artists/import', {
       method: 'POST',

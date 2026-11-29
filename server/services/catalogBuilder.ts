@@ -75,6 +75,14 @@ export interface ArtistImportRequest {
   itunesId?: string | null;
   imageUrl?: string | null;
   prefs?: Partial<ImportPreferences>;
+  skipSpotifyApi?: boolean;
+}
+
+class SpotifyImportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SpotifyImportError';
+  }
 }
 
 function normalizeTitle(str: string): string {
@@ -510,22 +518,28 @@ async function executeJob(
 
     const rawReleases: RawRelease[] = [];
 
-    if (spotifyId && (await hasSpotifyCredentials(db, req.userId))) {
+    if (!req.skipSpotifyApi && spotifyId && (await hasSpotifyCredentials(db, req.userId))) {
       updateJob({ percent: 25, stage: `Завантаження повної дискографії ${artistName} через Spotify API…` });
-      const apiAlbums = await fetchFullArtistCatalogSpotifyApi(
-        db,
-        spotifyId,
-        req.userId,
-        (proc, tot) => {
-          const pct = 25 + Math.round((proc / Math.max(1, tot)) * 45);
-          updateJob({
-            percent: pct,
-            processedReleases: proc,
-            totalReleases: tot,
-            stage: `Отримання треків Spotify API (${proc}/${tot})…`,
-          });
-        }
-      );
+      let apiAlbums: Awaited<ReturnType<typeof fetchFullArtistCatalogSpotifyApi>>;
+      try {
+        apiAlbums = await fetchFullArtistCatalogSpotifyApi(
+          db,
+          spotifyId,
+          req.userId,
+          (proc, tot) => {
+            const pct = 25 + Math.round((proc / Math.max(1, tot)) * 45);
+            updateJob({
+              percent: pct,
+              processedReleases: proc,
+              totalReleases: tot,
+              stage: `Отримання треків Spotify API (${proc}/${tot})…`,
+            });
+          }
+        );
+        if (apiAlbums.length === 0) throw new Error('Spotify API не повернув жодного альбому.');
+      } catch (err) {
+        throw new SpotifyImportError(err instanceof Error ? err.message : String(err));
+      }
 
       for (const alb of apiAlbums) {
         const { category, releaseType } = classifyRelease(alb.name, alb.album_type, alb.tracks.length);
@@ -807,7 +821,19 @@ async function executeJob(
     const dedupedReleases = new Map<string, RawRelease>();
     for (const rel of rawReleases) {
       if (!shouldKeepRelease(rel, effectivePrefs)) continue;
-      const sig = `${normalizeTitle(rel.title)}::${rel.tracks.map((t) => normalizeTitle(t.title)).join('|')}`;
+      const baseSig = `${normalizeTitle(rel.title)}::${rel.tracks.map((t) => normalizeTitle(t.title)).join('|')}`;
+      // Releases with identical title/tracklist but clearly different track lengths are different recordings.
+      const sameLengths = (a: RawRelease, b: RawRelease) =>
+        a.tracks.every((t, i) => {
+          const o = b.tracks[i];
+          return t.duration_ms == null || o?.duration_ms == null || Math.abs(t.duration_ms - o.duration_ms) <= 5000;
+        });
+      let sig = baseSig;
+      for (let alt = 1; ; alt++) {
+        const existing = dedupedReleases.get(sig);
+        if (!existing || sameLengths(existing, rel)) break;
+        sig = `${baseSig}::alt${alt}`;
+      }
       const prev = dedupedReleases.get(sig);
       if (!prev) {
         dedupedReleases.set(sig, rel);
@@ -850,6 +876,15 @@ async function executeJob(
       addedSongs: persisted.addedSongs,
     });
   } catch (err) {
+    if (err instanceof SpotifyImportError) {
+      console.warn('[Catalog] Spotify API import failed:', err.message);
+      updateJob({
+        status: 'error',
+        errorCode: 'SPOTIFY_API_FAILED',
+        error: `Spotify API не відповів: ${err.message}`,
+      });
+      return;
+    }
     updateJob({
       status: 'error',
       error: err instanceof Error ? err.message : 'Помилка збору дискографії',
@@ -982,13 +1017,19 @@ async function persistArtistCatalog(
     relByTitle.set(normalizeTitle(r.title), { id: Number(r.id), spotify_id: r.spotify_id });
   }
 
-  const existingSongs = await db.all<{ id: number; canonical_key: string; spotify_id: string | null }>(
-    'SELECT id, canonical_key, spotify_id FROM songs WHERE artist_id = ?',
-    [artistId]
-  );
-  const songMap = new Map<string, { id: number; spotify_id: string | null }>();
+  const existingSongs = await db.all<{
+    id: number;
+    canonical_key: string;
+    spotify_id: string | null;
+    duration_ms: number | null;
+  }>('SELECT id, canonical_key, spotify_id, duration_ms FROM songs WHERE artist_id = ?', [artistId]);
+  const songMap = new Map<string, { id: number; spotify_id: string | null; duration_ms: number | null }>();
   for (const s of existingSongs) {
-    songMap.set(s.canonical_key, { id: Number(s.id), spotify_id: s.spotify_id });
+    songMap.set(s.canonical_key, {
+      id: Number(s.id),
+      spotify_id: s.spotify_id,
+      duration_ms: s.duration_ms !== null && s.duration_ms !== undefined ? Number(s.duration_ms) : null,
+    });
   }
 
   const pendingLinks: InStatement[] = [];
@@ -1018,7 +1059,11 @@ async function persistArtistCatalog(
     const normRelTitle = normalizeTitle(rel.title);
     if (rel.spotify_id && relBySp.has(rel.spotify_id)) {
       releaseId = relBySp.get(rel.spotify_id)!;
-    } else if (relByTitle.has(normRelTitle)) {
+    } else if (
+      relByTitle.has(normRelTitle) &&
+      // Same title but different Spotify IDs = different releases (e.g. a piano/alt release named like the original)
+      !(rel.spotify_id && relByTitle.get(normRelTitle)!.spotify_id && relByTitle.get(normRelTitle)!.spotify_id !== rel.spotify_id)
+    ) {
       const foundTitle = relByTitle.get(normRelTitle)!;
       releaseId = foundTitle.id;
       if (!foundTitle.spotify_id && rel.spotify_id) {
@@ -1102,8 +1147,18 @@ async function persistArtistCatalog(
     for (const { track, parsed, songCat } of keptTracks) {
       const { cleanTitle, versionTag, baseNorm, versionNorm } = parsed;
 
-      const canonicalKey = `${artistId}::${baseNorm}::${versionNorm}`;
-      const existingSong = songMap.get(canonicalKey);
+      const baseKey = `${artistId}::${baseNorm}::${versionNorm}`;
+      // Same title + same version tag can still be a different recording (e.g. piano arrangement
+      // titled like the original). Treat tracks whose duration differs by >5s as separate songs.
+      let canonicalKey = baseKey;
+      let existingSong = songMap.get(canonicalKey);
+      for (let alt = 1; existingSong; alt++) {
+        const a = existingSong.duration_ms;
+        const b = track.duration_ms;
+        if (a == null || b == null || Math.abs(a - b) <= 5000) break;
+        canonicalKey = `${baseKey}::alt${alt}`;
+        existingSong = songMap.get(canonicalKey);
+      }
       let songId: number;
       if (existingSong) {
         songId = existingSong.id;
@@ -1147,7 +1202,7 @@ async function persistArtistCatalog(
           ]
         );
         songId = insSong.lastInsertRowid;
-        songMap.set(canonicalKey, { id: songId, spotify_id: track.spotify_id });
+        songMap.set(canonicalKey, { id: songId, spotify_id: track.spotify_id, duration_ms: track.duration_ms });
         addedSongs++;
       }
 

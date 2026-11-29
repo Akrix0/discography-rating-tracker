@@ -450,7 +450,7 @@ app.get('/api/artists/search', requireAuth, async (req, res) => {
 
 app.post('/api/artists/import', requireAuth, importRateLimit, async (req, res) => {
   const db = await getDb();
-  const { name, spotifyUrl, spotifyId, mbId, deezerId, itunesId, imageUrl, prefs } = req.body || {};
+  const { name, spotifyUrl, spotifyId, mbId, deezerId, itunesId, imageUrl, prefs, skipSpotifyApi } = req.body || {};
   if (!name && !spotifyUrl && !spotifyId) {
     res.status(400).json({ error: 'Вкажіть назву виконавця або посилання на Spotify.' });
     return;
@@ -465,6 +465,7 @@ app.post('/api/artists/import', requireAuth, importRateLimit, async (req, res) =
     itunesId,
     imageUrl,
     prefs,
+    skipSpotifyApi: skipSpotifyApi === true,
   });
   res.json({ jobId });
 });
@@ -484,6 +485,7 @@ app.post('/api/artists/:id/sync', requireAuth, importRateLimit, async (req, res)
     userId: req.user!.id,
     artistId,
     prefs: req.body?.prefs,
+    skipSpotifyApi: req.body?.skipSpotifyApi === true,
   });
   res.json({ jobId });
 });

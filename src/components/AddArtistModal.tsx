@@ -106,7 +106,7 @@ export function AddArtistModal() {
     }
   };
 
-  const handleStartImport = async () => {
+  const handleStartImport = async (skipSpotifyApi = false) => {
     const targetName = selectedCandidate?.name || query.trim();
     if (!targetName && !manualSpotifyUrl.trim()) return;
 
@@ -120,6 +120,7 @@ export function AddArtistModal() {
         itunesId: selectedCandidate?.itunesId || undefined,
         imageUrl: selectedCandidate?.imageUrl || undefined,
         prefs,
+        skipSpotifyApi,
       });
       setJobId(res.jobId);
       setJobStatus({
@@ -216,16 +217,38 @@ export function AddArtistModal() {
                   <div className="rounded-xl bg-[#d95d4e]/15 border border-[#d95d4e]/35 p-4 text-sm text-[#e87c6f]">
                     {jobStatus.error}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setJobId(null);
-                      setJobStatus(null);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-white/10 text-xs font-medium text-[#f3efe6]"
-                  >
-                    {t.tryAgain}
-                  </button>
+                  {jobStatus.errorCode === 'SPOTIFY_API_FAILED' && (
+                    <p className="text-xs text-[#9ca3af] leading-snug">{t.spotifyApiFailedHint}</p>
+                  )}
+                  {jobStatus.errorCode === 'SPOTIFY_API_FAILED' ? (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleStartImport(false)}
+                        className="px-4 py-2 rounded-xl bg-white/10 text-xs font-medium text-[#f3efe6]"
+                      >
+                        {t.tryAgain}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleStartImport(true)}
+                        className="px-4 py-2 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] text-xs font-semibold text-[#0b0c10]"
+                      >
+                        {t.importOtherSources}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJobId(null);
+                        setJobStatus(null);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-white/10 text-xs font-medium text-[#f3efe6]"
+                    >
+                      {t.tryAgain}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -364,7 +387,7 @@ export function AddArtistModal() {
                 <button
                   type="button"
                   disabled={!selectedCandidate && !query.trim()}
-                  onClick={handleStartImport}
+                  onClick={() => void handleStartImport(false)}
                   className="px-5 py-2.5 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] disabled:opacity-40 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors shadow-lg shadow-[#d95d4e]/25"
                 >
                   <Plus className="w-4 h-4" />
