@@ -196,6 +196,24 @@ export interface LinkedReleaseSummary {
   disc_number: number;
 }
 
+export interface UserTag {
+  id: number;
+  name: string;
+  color: string;
+}
+
+export type RatingCriteria = Record<string, number>;
+
+export interface RatingHistoryItem {
+  id: number;
+  targetType: 'song' | 'release';
+  targetId: number;
+  oldRating: number | null;
+  newRating: number | null;
+  note: string | null;
+  changedAt: string;
+}
+
 export interface Song {
   id: number;
   artist_id: number;
@@ -231,6 +249,8 @@ export interface Song {
   best_of_releases: BestReleaseBadge[];
   friend_ratings?: FriendSongRating[];
   is_standalone?: boolean;
+  criteria?: RatingCriteria | null;
+  tags?: UserTag[];
 }
 
 export interface Release {
@@ -262,6 +282,8 @@ export interface Release {
   best_song_id: number | null;
   best_song_title: string | null;
   is_hidden?: boolean;
+  criteria?: RatingCriteria | null;
+  tags?: UserTag[];
 }
 
 export interface ReleaseTrack extends Song {
@@ -326,6 +348,7 @@ export interface FilterState {
   year: string;
   hideSecondary: boolean;
   hiddenFilter?: 'visible' | 'hidden' | 'all';
+  tagId?: number | null;
   sortBy: 'release_date' | 'title' | 'rating' | 'created_at';
   sortDir: 'asc' | 'desc';
 }
@@ -766,4 +789,36 @@ export interface SpotifyOAuthStatus {
   product: string | null;
   displayName: string | null;
   redirectUri: string;
+}
+
+export interface PublicStatsResponse {
+  artists: number;
+  releases: number;
+  songs: number;
+  ratings: number;
+  users: number;
+}
+
+export interface BlockedUserItem {
+  id: number;
+  slug: string;
+  displayName: string;
+  avatarUrl: string | null;
+  createdAt: string;
+}
+
+export interface ContentReportItem {
+  id: number;
+  reporterId: number;
+  reporterSlug: string;
+  reporterName: string;
+  targetUserId: number;
+  targetUserSlug: string;
+  targetUserName: string;
+  targetType: 'user' | 'comment' | 'message';
+  targetId: number | null;
+  reason: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  createdAt: string;
+  resolvedAt: string | null;
 }

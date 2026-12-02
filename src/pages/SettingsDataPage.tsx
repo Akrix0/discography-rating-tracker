@@ -8,13 +8,17 @@ import {
   KeyRound,
   FileSpreadsheet,
   Loader2,
+  Shield,
+  Trash2,
   UserCheck,
 } from 'lucide-react';
 import { api } from '../api';
+import { RecoveryCodesModal } from '../components/RecoveryCodesModal';
 import { useArtist } from '../context/ArtistContext';
 import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { usePreferences } from '../context/PreferencesContext';
+import type { BlockedUserItem } from '../types';
 
 const SAMPLE_CSV = `release_title,release_category,release_type,release_date,release_spotify_url,song_title,version_tag,duration_ms,song_spotify_url
 Demo Single,Singles,single,2026-01-01,,New Bonus Song,,195000,`;
@@ -611,6 +615,219 @@ export function SettingsDataPage() {
           </div>
         )}
       </section>
+
+      <AccountSecuritySection />
     </div>
+  );
+}
+
+function AccountSecuritySection() {
+  const { logout } = useAuth();
+  const { lang } = usePreferences();
+
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwBusy, setPwBusy] = useState(false);
+
+  const [regenPw, setRegenPw] = useState('');
+  const [regenBusy, setRegenBusy] = useState(false);
+  const [regenErr, setRegenErr] = useState<string | null>(null);
+  const [newCodes, setNewCodes] = useState<string[] | null>(null);
+
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUserItem[]>([]);
+  const [delPw, setDelPw] = useState('');
+  const [delErr, setDelErr] = useState<string | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+
+  useEffect(() => {
+    api
+      .getBlockedUsers()
+      .then((res) => setBlockedUsers(res.blocks))
+      .catch(() => {});
+  }, []);
+
+  return (
+    <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-5">
+      <div className="flex items-center gap-2">
+        <Shield className="w-5 h-5 text-[#e09f5a] shrink-0" />
+        <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
+          {lang === 'uk' ? 'Безпека акаунта та модерація' : 'Account Security & Moderation'}
+        </h2>
+      </div>
+
+      {/* Change Password */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setPwBusy(true);
+          setPwMsg(null);
+          try {
+            await api.changePassword(curPw, newPw);
+            setCurPw('');
+            setNewPw('');
+            setPwMsg({
+              ok: true,
+              text: lang === 'uk' ? 'Пароль змінено.' : 'Password changed.',
+            });
+          } catch (err) {
+            setPwMsg({ ok: false, text: err instanceof Error ? err.message : 'Error' });
+          } finally {
+            setPwBusy(false);
+          }
+        }}
+        className="space-y-3 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-4"
+      >
+        <div className="text-xs font-semibold text-[#f3efe6]">
+          {lang === 'uk' ? 'Змінити пароль' : 'Change Password'}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input
+            type="password"
+            required
+            value={curPw}
+            onChange={(e) => setCurPw(e.target.value)}
+            placeholder={lang === 'uk' ? 'Поточний пароль' : 'Current password'}
+            className="h-9 px-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6]"
+          />
+          <input
+            type="password"
+            required
+            minLength={8}
+            value={newPw}
+            onChange={(e) => setNewPw(e.target.value)}
+            placeholder={lang === 'uk' ? 'Новий пароль (8+ симв.)' : 'New password (8+ chars)'}
+            className="h-9 px-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6]"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="submit"
+            disabled={pwBusy}
+            className="h-9 px-4 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] text-[#0b0c10] text-xs font-semibold cursor-pointer"
+          >
+            {lang === 'uk' ? 'Оновити пароль' : 'Update password'}
+          </button>
+          {pwMsg && (
+            <span className={`text-xs ${pwMsg.ok ? 'text-[#5fb38e]' : 'text-[#e87c6f]'}`}>
+              {pwMsg.text}
+            </span>
+          )}
+        </div>
+      </form>
+
+      {/* Regenerate Recovery Codes */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setRegenBusy(true);
+          setRegenErr(null);
+          try {
+            const res = await api.regenerateRecoveryCodes(regenPw);
+            setNewCodes(res.recoveryCodes);
+            setRegenPw('');
+          } catch (err) {
+            setRegenErr(err instanceof Error ? err.message : 'Error');
+          } finally {
+            setRegenBusy(false);
+          }
+        }}
+        className="space-y-3 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-4"
+      >
+        <div className="text-xs font-semibold text-[#f3efe6]">
+          {lang === 'uk' ? 'Перегенерувати 8 кодів відновлення' : 'Regenerate 8 Recovery Codes'}
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="password"
+            required
+            value={regenPw}
+            onChange={(e) => setRegenPw(e.target.value)}
+            placeholder={lang === 'uk' ? 'Підтвердьте поточний пароль' : 'Confirm current password'}
+            className="flex-1 h-9 px-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6]"
+          />
+          <button
+            type="submit"
+            disabled={regenBusy}
+            className="h-9 px-4 rounded-xl bg-white/[0.08] hover:bg-white/15 text-xs font-semibold text-[#f3efe6] cursor-pointer"
+          >
+            {lang === 'uk' ? 'Згенерувати нові коди' : 'Generate new codes'}
+          </button>
+        </div>
+        {regenErr && <p className="text-xs text-[#e87c6f]">{regenErr}</p>}
+      </form>
+
+      {/* Blocked Users */}
+      {blockedUsers.length > 0 && (
+        <div className="space-y-2.5 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-4">
+          <div className="text-xs font-semibold text-[#f3efe6]">
+            {lang === 'uk' ? `Заблоковані користувачі (${blockedUsers.length})` : `Blocked Users (${blockedUsers.length})`}
+          </div>
+          <div className="space-y-2">
+            {blockedUsers.map((b) => (
+              <div key={b.id} className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-[#d1d5db]">
+                  {b.displayName} <span className="text-[#6b7280] font-mono-num">@{b.slug}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.unblockUser(b.slug || b.id);
+                    setBlockedUsers((prev) => prev.filter((x) => x.id !== b.id));
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-[#e09f5a] cursor-pointer"
+                >
+                  {lang === 'uk' ? 'Розблокувати' : 'Unblock'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Delete Account */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setDelBusy(true);
+          setDelErr(null);
+          try {
+            await api.deleteAccount(delPw);
+            await logout().catch(() => {});
+            window.location.href = '/';
+          } catch (err) {
+            setDelErr(err instanceof Error ? err.message : 'Error');
+          } finally {
+            setDelBusy(false);
+          }
+        }}
+        className="space-y-3 rounded-xl bg-[#d95d4e]/10 border border-[#d95d4e]/30 p-4"
+      >
+        <div className="text-xs font-semibold text-[#e87c6f] flex items-center gap-1.5">
+          <Trash2 className="w-3.5 h-3.5" />
+          <span>{lang === 'uk' ? 'Видалити акаунт назавжди' : 'Delete Account Permanently'}</span>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="password"
+            required
+            value={delPw}
+            onChange={(e) => setDelPw(e.target.value)}
+            placeholder={lang === 'uk' ? 'Введіть пароль для підтвердження' : 'Enter password to confirm'}
+            className="flex-1 h-9 px-3 rounded-xl bg-[#0b0c10] border border-[#d95d4e]/35 text-xs text-[#f3efe6]"
+          />
+          <button
+            type="submit"
+            disabled={delBusy}
+            className="h-9 px-4 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] text-white text-xs font-semibold cursor-pointer"
+          >
+            {lang === 'uk' ? 'Видалити акаунт' : 'Delete account'}
+          </button>
+        </div>
+        {delErr && <p className="text-xs text-[#e87c6f]">{delErr}</p>}
+      </form>
+
+      {newCodes && <RecoveryCodesModal codes={newCodes} onClose={() => setNewCodes(null)} />}
+    </section>
   );
 }

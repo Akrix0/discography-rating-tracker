@@ -33,6 +33,7 @@ import type {
   AdminActivityType,
   AdminAnalyticsResponse,
   AdminVisitorSession,
+  ContentReportItem,
 } from '../types';
 
 function DeviceIcon({ type }: { type: string | null }) {
@@ -54,6 +55,7 @@ export function AdminAnalyticsPage() {
   const [gateError, setGateError] = useState<string | null>(null);
 
   const [data, setData] = useState<AdminAnalyticsResponse | null>(null);
+  const [reports, setReports] = useState<ContentReportItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,8 +70,12 @@ export function AdminAnalyticsPage() {
       if (silent) setRefreshing(true);
       else setLoading(true);
       try {
-        const res = await api.getAdminAnalytics();
+        const [res, repRes] = await Promise.all([
+          api.getAdminAnalytics(),
+          api.getAdminReports().catch(() => ({ reports: [] as ContentReportItem[] })),
+        ]);
         setData(res);
+        setReports(repRes.reports);
         setError(null);
       } catch (err) {
         const msg = err instanceof Error ? err.message : t.errorText;
@@ -875,6 +881,85 @@ export function AdminAnalyticsPage() {
             );
           })}
         </div>
+      </section>
+
+      {/* Content Reports Queue */}
+      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
+            {lang === 'uk' ? `Скарги користувачів (${reports.length})` : `Content Reports (${reports.length})`}
+          </h2>
+        </div>
+        {reports.length === 0 ? (
+          <div className="rounded-xl bg-[#0b0c10]/60 border border-dashed border-white/10 p-5 text-center text-xs text-[#9ca3af]">
+            {lang === 'uk' ? 'Скарг поки немає.' : 'No content reports yet.'}
+          </div>
+        ) : (
+          <div className="divide-y divide-white/[0.06]">
+            {reports.map((rep) => (
+              <div
+                key={rep.id}
+                className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase border ${
+                        rep.status === 'open'
+                          ? 'bg-[#d95d4e]/15 text-[#e87c6f] border-[#d95d4e]/35'
+                          : rep.status === 'resolved'
+                            ? 'bg-[#5fb38e]/15 text-[#5fb38e] border-[#5fb38e]/35'
+                            : 'bg-white/[0.06] text-[#9ca3af] border-white/10'
+                      }`}
+                    >
+                      {rep.status}
+                    </span>
+                    <span className="text-[#9ca3af]">
+                      <Link to={`/users/${rep.reporterSlug}`} className="text-[#f3efe6] hover:text-[#e09f5a]">
+                        {rep.reporterName}
+                      </Link>
+                      {' → '}
+                      <Link to={`/users/${rep.targetUserSlug}`} className="text-[#e09f5a] hover:underline">
+                        {rep.targetUserName}
+                      </Link>{' '}
+                      ({rep.targetType})
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#d1d5db] break-words">{rep.reason}</p>
+                </div>
+
+                {rep.status === 'open' && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.updateAdminReportStatus(rep.id, 'resolved');
+                        setReports((prev) =>
+                          prev.map((x) => (x.id === rep.id ? { ...x, status: 'resolved' } : x))
+                        );
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#5fb38e]/15 hover:bg-[#5fb38e]/25 border border-[#5fb38e]/35 text-xs font-semibold text-[#5fb38e] cursor-pointer"
+                    >
+                      {lang === 'uk' ? 'Вирішено' : 'Resolve'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.updateAdminReportStatus(rep.id, 'dismissed');
+                        setReports((prev) =>
+                          prev.map((x) => (x.id === rep.id ? { ...x, status: 'dismissed' } : x))
+                        );
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/15 border border-white/10 text-xs text-[#9ca3af] cursor-pointer"
+                    >
+                      {lang === 'uk' ? 'Відхилити' : 'Dismiss'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Recent Visitors Log (includes guests on /login) */}

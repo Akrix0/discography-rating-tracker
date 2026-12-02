@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { ArtistProvider } from './context/ArtistContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { MessengerProvider } from './context/MessengerContext';
@@ -8,8 +8,11 @@ import { PreferencesProvider, usePreferences } from './context/PreferencesContex
 import { GlobalMiniPlayer } from './components/GlobalMiniPlayer';
 import { Navbar } from './components/Navbar';
 import { AddArtistModal } from './components/AddArtistModal';
+import { PreferencesToggle } from './components/PreferencesToggle';
 import { QuickRateTrackModal } from './components/QuickRateTrackModal';
 import { PresenceTracker } from './components/PresenceTracker';
+import { RecoveryCodesModal } from './components/RecoveryCodesModal';
+import { VinylStackEmblem } from './components/VinylStackEmblem';
 import { ArtistsHubPage } from './pages/ArtistsHubPage';
 import { ArtistDashboardPage } from './pages/ArtistDashboardPage';
 import { SongsPage } from './pages/SongsPage';
@@ -17,6 +20,7 @@ import { ReleasesPage } from './pages/ReleasesPage';
 import { ReleaseDetailPage } from './pages/ReleaseDetailPage';
 import { SettingsDataPage } from './pages/SettingsDataPage';
 import { AuthPage } from './pages/AuthPage';
+import { LandingPage } from './pages/LandingPage';
 import { AdminAnalyticsPage } from './pages/AdminAnalyticsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { UserProfilePage } from './pages/UserProfilePage';
@@ -25,8 +29,8 @@ import { SearchPage } from './pages/SearchPage';
 import { MessagesPage } from './pages/MessagesPage';
 
 function AppRoutes() {
-  const { user, loadingAuth } = useAuth();
-  const { t } = usePreferences();
+  const { user, loadingAuth, pendingRecoveryCodes, dismissRecoveryCodes } = useAuth();
+  const { t, lang } = usePreferences();
 
   if (loadingAuth) {
     return (
@@ -42,8 +46,38 @@ function AppRoutes() {
       <>
         <PresenceTracker />
         <Routes>
+          <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<AuthPage />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route
+            path="/users/:idOrSlug"
+            element={
+              <div className="min-h-screen flex flex-col">
+                <header className="border-b border-white/[0.07] bg-[#0b0c10]/85 backdrop-blur-xl sticky top-0 z-30">
+                  <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
+                    <Link to="/" className="flex items-center gap-2 min-w-0">
+                      <VinylStackEmblem size="sm" />
+                      <span className="font-display font-bold text-xs sm:text-sm text-[#f3efe6] truncate">
+                        {t.appTitle}
+                      </span>
+                    </Link>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <PreferencesToggle />
+                      <Link
+                        to="/login"
+                        className="h-8 sm:h-9 px-3 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] text-[#0b0c10] text-xs font-semibold inline-flex items-center"
+                      >
+                        {lang === 'uk' ? 'Увійти' : 'Sign in'}
+                      </Link>
+                    </div>
+                  </div>
+                </header>
+                <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8">
+                  <UserProfilePage />
+                </main>
+              </div>
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </>
     );
@@ -86,6 +120,9 @@ function AppRoutes() {
             </footer>
 
             <GlobalMiniPlayer />
+            {pendingRecoveryCodes && pendingRecoveryCodes.length > 0 && (
+              <RecoveryCodesModal codes={pendingRecoveryCodes} onClose={dismissRecoveryCodes} />
+            )}
           </div>
         </ArtistProvider>
       </PlayerProvider>

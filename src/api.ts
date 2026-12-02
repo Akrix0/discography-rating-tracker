@@ -3,6 +3,8 @@ import type {
   ArtistCandidate,
   ArtistSummary,
   AuthUser,
+  BlockedUserItem,
+  ContentReportItem,
   ConversationSummaryDTO,
   DirectMessageDTO,
   FilterMetaResponse,
@@ -13,9 +15,12 @@ import type {
   ImportPreferences,
   NotificationsResponse,
   PrivacySettings,
+  PublicStatsResponse,
   PublicUserCard,
   PublicUserProfileResponse,
   RatingCommentDTO,
+  RatingCriteria,
+  RatingHistoryItem,
   RatingInteractionsResponse,
   ReactionKey,
   ReactionSummary,
@@ -25,6 +30,7 @@ import type {
   SocialOverviewResponse,
   Song,
   StatsResponse,
+  UserTag,
 } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -56,6 +62,7 @@ function buildFilterParams(f: FilterState, artistId: number | null): string {
   if (f.minRating > 0) params.set('minRating', String(f.minRating));
   if (f.maxRating < 100) params.set('maxRating', String(f.maxRating));
   if (f.year) params.set('year', f.year);
+  if (f.tagId) params.set('tagId', String(f.tagId));
   params.set('sortBy', f.sortBy);
   params.set('sortDir', f.sortDir);
   return params.toString();
@@ -70,9 +77,29 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
   register: (email: string, password: string, displayName: string) =>
-    request<{ user: AuthUser }>('/api/auth/register', {
+    request<{ user: AuthUser; recoveryCodes?: string[] }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email, password, displayName }),
+    }),
+  regenerateRecoveryCodes: (currentPassword: string) =>
+    request<{ recoveryCodes: string[] }>('/api/auth/recovery-codes/regenerate', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword }),
+    }),
+  resetPasswordWithRecoveryCode: (email: string, recoveryCode: string, newPassword: string) =>
+    request<{ ok: boolean }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, recoveryCode, newPassword }),
+    }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>('/api/auth/password', {
+      method: 'PUT',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  deleteAccount: (password: string) =>
+    request<{ ok: boolean }>('/api/auth/account', {
+      method: 'DELETE',
+      body: JSON.stringify({ password }),
     }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   updateProfile: (payload: {
@@ -154,11 +181,31 @@ export const api = {
       { method: 'PUT', body: JSON.stringify(payload) }
     ),
 
-  saveSongRating: (songId: number, rating: number | null) =>
-    request<{ songId: number; rating: number | null; updatedAt: string }>(
+  saveSongRating: (
+    songId: number,
+    rating: number | null,
+    options?: { criteria?: RatingCriteria | null; reason?: string }
+  ) =>
+    request<{ songId: number; rating: number | null; criteria?: RatingCriteria | null; updatedAt: string }>(
       `/api/songs/${songId}/rating`,
-      { method: 'PUT', body: JSON.stringify({ rating }) }
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          rating,
+          ...(options?.criteria !== undefined ? { criteria: options.criteria } : {}),
+          ...(options?.reason ? { reason: options.reason } : {}),
+        }),
+      }
     ),
+
+  bulkSaveSongRatings: (
+    items: { songId: number; rating: number; rankOrder?: number | null }[],
+    note?: string
+  ) =>
+    request<{ ok: boolean; count: number; updatedAt: string }>('/api/songs/ratings/bulk', {
+      method: 'PUT',
+      body: JSON.stringify({ items, note }),
+    }),
 
   saveSongNote: (songId: number, note: string) =>
     request<{ songId: number; note: string; updatedAt: string }>(
@@ -166,11 +213,39 @@ export const api = {
       { method: 'PUT', body: JSON.stringify({ note }) }
     ),
 
-  saveReleaseRating: (releaseId: number, rating: number | null) =>
-    request<{ releaseId: number; rating: number | null; updatedAt: string }>(
+  saveReleaseRating: (
+    releaseId: number,
+    rating: number | null,
+    options?: { criteria?: RatingCriteria | null; reason?: string }
+  ) =>
+    request<{ releaseId: number; rating: number | null; criteria?: RatingCriteria | null; updatedAt: string }>(
       `/api/releases/${releaseId}/rating`,
-      { method: 'PUT', body: JSON.stringify({ rating }) }
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          rating,
+          ...(options?.criteria !== undefined ? { criteria: options.criteria } : {}),
+          ...(options?.reason ? { reason: options.reason } : {}),
+        }),
+      }
     ),
+
+  getRatingHistory: (targetType: 'song' | 'release', targetId: number) =>
+    request<{ history: RatingHistoryItem[] }>(`/api/ratings/${targetType}/${targetId}/history`),
+
+  getTags: () => request<{ tags: UserTag[] }>('/api/tags'),
+  createTag: (name: string, color?: string) =>
+    request<{ tag: UserTag }>('/api/tags', {
+      method: 'POST',
+      body: JSON.stringify({ name, color }),
+    }),
+  deleteTag: (tagId: number) =>
+    request<{ ok: boolean }>(`/api/tags/${tagId}`, { method: 'DELETE' }),
+  setRatingTags: (targetType: 'song' | 'release', targetId: number, tagIds: number[]) =>
+    request<{ tags: UserTag[] }>(`/api/ratings/${targetType}/${targetId}/tags`, {
+      method: 'PUT',
+      body: JSON.stringify({ tagIds }),
+    }),
 
   saveReleaseNote: (releaseId: number, note: string) =>
     request<{ releaseId: number; note: string; updatedAt: string }>(
@@ -438,6 +513,37 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       }
+    ),
+
+  // Stage 5: Public stats
+  getPublicStats: () => request<PublicStatsResponse>('/api/public/stats'),
+
+  // Stage 6: Blocks & Moderation Reports
+  getBlockedUsers: () => request<{ blocks: BlockedUserItem[] }>('/api/social/blocks'),
+  blockUser: (idOrSlug: string | number) =>
+    request<{ ok: boolean; blockedUserId: number }>(
+      `/api/social/block/${encodeURIComponent(String(idOrSlug))}`,
+      { method: 'POST' }
+    ),
+  unblockUser: (idOrSlug: string | number) =>
+    request<{ ok: boolean }>(`/api/social/block/${encodeURIComponent(String(idOrSlug))}`, {
+      method: 'DELETE',
+    }),
+  createReport: (payload: {
+    targetUserId: number;
+    targetType: 'user' | 'comment' | 'message';
+    targetId?: number | null;
+    reason: string;
+  }) =>
+    request<{ ok: boolean; reportId: number }>('/api/social/reports', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getAdminReports: () => request<{ reports: ContentReportItem[] }>('/api/admin/reports'),
+  updateAdminReportStatus: (id: number, status: 'resolved' | 'dismissed') =>
+    request<{ ok: boolean; id: number; status: 'resolved' | 'dismissed' }>(
+      `/api/admin/reports/${id}`,
+      { method: 'PUT', body: JSON.stringify({ status }) }
     ),
 };
 

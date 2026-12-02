@@ -415,6 +415,69 @@ async function createSchema(db: Db): Promise<void> {
       created_at TEXT NOT NULL,
       PRIMARY KEY (message_id, user_id)
     );
+
+    CREATE TABLE IF NOT EXISTS rating_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_type TEXT NOT NULL CHECK (target_type IN ('song', 'release')),
+      target_id INTEGER NOT NULL,
+      old_rating INTEGER,
+      new_rating INTEGER,
+      note TEXT,
+      changed_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_rating_history_lookup
+      ON rating_history(user_id, target_type, target_id, changed_at DESC);
+
+    CREATE TABLE IF NOT EXISTS user_tags (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#e09f5a',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(user_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS rating_tags (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_type TEXT NOT NULL CHECK (target_type IN ('song', 'release')),
+      target_id INTEGER NOT NULL,
+      tag_id INTEGER NOT NULL REFERENCES user_tags(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, target_type, target_id, tag_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_rating_tags_lookup
+      ON rating_tags(user_id, target_type, target_id);
+
+    CREATE TABLE IF NOT EXISTS user_recovery_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON user_recovery_codes(user_id);
+
+    CREATE TABLE IF NOT EXISTS user_blocks (
+      blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (blocker_id, blocked_id),
+      CHECK (blocker_id != blocked_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS content_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_type TEXT NOT NULL CHECK (target_type IN ('user', 'comment', 'message')),
+      target_id INTEGER,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved', 'dismissed')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      resolved_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_content_reports_status ON content_reports(status, created_at DESC);
   `);
 
   // Migrate existing notifications table to include Stage 2/3 types and metadata_json
@@ -457,6 +520,9 @@ async function createSchema(db: Db): Promise<void> {
       UPDATE song_ratings SET rated_at = updated_at WHERE rating IS NOT NULL AND rated_at IS NULL;
     `);
   }
+  if (!srRatedCols.some((c) => c.name === 'criteria_json')) {
+    await db.exec('ALTER TABLE song_ratings ADD COLUMN criteria_json TEXT;');
+  }
 
   const rrRatedCols = await db.all<{ name: string }>('PRAGMA table_info(release_ratings)');
   if (!rrRatedCols.some((c) => c.name === 'rated_at')) {
@@ -464,6 +530,9 @@ async function createSchema(db: Db): Promise<void> {
       ALTER TABLE release_ratings ADD COLUMN rated_at TEXT;
       UPDATE release_ratings SET rated_at = updated_at WHERE rating IS NOT NULL AND rated_at IS NULL;
     `);
+  }
+  if (!rrRatedCols.some((c) => c.name === 'criteria_json')) {
+    await db.exec('ALTER TABLE release_ratings ADD COLUMN criteria_json TEXT;');
   }
 
   // Migrate existing user_privacy_allowlist tables whose CHECK constraint lacked 'connections'

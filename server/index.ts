@@ -27,8 +27,10 @@ import {
   type BestReleaseBadge,
   type FriendSongRating,
   type LinkedReleaseSummary,
+  type RatingCriteria,
   type ReleaseDTO,
   type SongDTO,
+  type UserTagDTO,
 } from './types.ts';
 
 const app = express();
@@ -123,6 +125,101 @@ function parseArtistIdParam(raw: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+const SONG_CRITERIA_KEYS = ['vocals', 'instrumental', 'lyrics', 'atmosphere'] as const;
+const RELEASE_CRITERIA_KEYS = ['cohesion', 'production', 'lyrics', 'replayability'] as const;
+
+function parseCriteriaInput(
+  raw: unknown,
+  allowedKeys: readonly string[]
+): RatingCriteria | null | 'invalid' {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return 'invalid';
+  const out: RatingCriteria = {};
+  for (const key of allowedKeys) {
+    const v = (raw as Record<string, unknown>)[key];
+    if (v === undefined || v === null || v === '') continue;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 100) return 'invalid';
+    out[key] = n;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function parseCriteriaJson(raw: unknown): RatingCriteria | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const out: RatingCriteria = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const n = Number(v);
+      if (Number.isInteger(n) && n >= 0 && n <= 100) out[k] = n;
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+async function recordRatingHistory(
+  db: Db,
+  userId: number,
+  targetType: 'song' | 'release',
+  targetId: number,
+  oldRating: number | null,
+  newRating: number | null,
+  rawNote: unknown,
+  changedAt: string
+): Promise<void> {
+  if (oldRating === newRating) return;
+  const note =
+    typeof rawNote === 'string' && rawNote.trim().length > 0
+      ? rawNote.trim().slice(0, 200)
+      : null;
+  await db.run(
+    `INSERT INTO rating_history (user_id, target_type, target_id, old_rating, new_rating, note, changed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [userId, targetType, targetId, oldRating, newRating, note, changedAt]
+  );
+}
+
+async function fetchSingleTrackReleasesForSong(db: Db, songId: number): Promise<number[]> {
+  const rows = await db.all<{ release_id: number }>(
+    `SELECT rs.release_id
+     FROM release_songs rs
+     JOIN releases r ON r.id = rs.release_id
+     WHERE rs.song_id = ?
+       AND (r.release_type = 'single' OR r.category = 'Singles')
+       AND (SELECT COUNT(DISTINCT rs2.song_id) FROM release_songs rs2 WHERE rs2.release_id = rs.release_id) = 1`,
+    [songId]
+  );
+  return rows.map((r) => Number(r.release_id));
+}
+
+async function fetchReleaseTagsMap(
+  db: Db,
+  userId: number,
+  releaseIds: number[]
+): Promise<Map<number, UserTagDTO[]>> {
+  const map = new Map<number, UserTagDTO[]>();
+  if (releaseIds.length === 0) return map;
+  const ph = releaseIds.map(() => '?').join(',');
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT rt.target_id, ut.id, ut.name, ut.color
+     FROM rating_tags rt
+     JOIN user_tags ut ON ut.id = rt.tag_id
+     WHERE rt.user_id = ? AND rt.target_type = 'release' AND rt.target_id IN (${ph})
+     ORDER BY lower(ut.name) ASC`,
+    [userId, ...releaseIds]
+  );
+  for (const r of rows) {
+    const rid = Number(r.target_id);
+    if (!map.has(rid)) map.set(rid, []);
+    map.get(rid)!.push({ id: Number(r.id), name: String(r.name), color: String(r.color) });
+  }
+  return map;
+}
+
 async function hydrateSongs(
   db: Db,
   rows: Record<string, unknown>[],
@@ -131,7 +228,7 @@ async function hydrateSongs(
   if (rows.length === 0) return [];
   const songIds = rows.map((r) => Number(r.id));
   const placeholders = songIds.map(() => '?').join(',');
-  const [relRows, bestRows, friendRows] = await Promise.all([
+  const [relRows, bestRows, friendRows, tagRows] = await Promise.all([
     db.all<Record<string, unknown>>(
       `
       SELECT
@@ -202,6 +299,14 @@ async function hydrateSongs(
     `,
       [userId, userId, ...songIds, userId, userId]
     ),
+    db.all<Record<string, unknown>>(
+      `SELECT rt.target_id, ut.id, ut.name, ut.color
+       FROM rating_tags rt
+       JOIN user_tags ut ON ut.id = rt.tag_id
+       WHERE rt.user_id = ? AND rt.target_type = 'song' AND rt.target_id IN (${placeholders})
+       ORDER BY lower(ut.name) ASC`,
+      [userId, ...songIds]
+    ),
   ]);
 
   const relMap = new Map<number, LinkedReleaseSummary[]>();
@@ -244,6 +349,17 @@ async function hydrateSongs(
       displayName: String(fr.display_name || ''),
       avatarUrl: fr.avatar_url ? String(fr.avatar_url) : null,
       rating: Number(fr.rating),
+    });
+  }
+
+  const songTagMap = new Map<number, UserTagDTO[]>();
+  for (const tr of tagRows) {
+    const sid = Number(tr.target_id);
+    if (!songTagMap.has(sid)) songTagMap.set(sid, []);
+    songTagMap.get(sid)!.push({
+      id: Number(tr.id),
+      name: String(tr.name),
+      color: String(tr.color),
     });
   }
 
@@ -290,45 +406,55 @@ async function hydrateSongs(
       best_of_releases: bestMap.get(id) || [],
       friend_ratings: friendMap.get(id) || [],
       is_standalone: r.is_standalone !== undefined ? Boolean(Number(r.is_standalone)) : false,
+      criteria: parseCriteriaJson(r.criteria_json),
+      tags: songTagMap.get(id) || [],
     };
   });
 }
 
-function mapReleaseRows(rows: Record<string, unknown>[]): ReleaseDTO[] {
-  return rows.map((r) => ({
-    id: Number(r.id),
-    artist_id: Number(r.artist_id),
-    artist_name: String(r.artist_name || ''),
-    artist_slug: String(r.artist_slug || ''),
-    slug: String(r.slug),
-    title: String(r.title),
-    category: r.category as ReleaseDTO['category'],
-    release_type: r.release_type as ReleaseDTO['release_type'],
-    release_date: r.release_date ? String(r.release_date) : null,
-    release_year: r.release_year !== null ? Number(r.release_year) : null,
-    cover_url: r.cover_url ? String(r.cover_url) : null,
-    spotify_id: r.spotify_id ? String(r.spotify_id) : null,
-    spotify_url: r.spotify_url ? String(r.spotify_url) : null,
-    is_alt_or_secondary: Boolean(r.is_alt_or_secondary),
-    is_verified: Boolean(r.is_verified),
-    verification_note: r.verification_note ? String(r.verification_note) : null,
-    created_at: String(r.created_at),
-    rating: r.rating !== null && r.rating !== undefined ? Number(r.rating) : null,
-    rated_at: r.rating_rated_at ? String(r.rating_rated_at) : (r.rating_updated_at ? String(r.rating_updated_at) : null),
-    rating_updated_at: r.rating_updated_at ? String(r.rating_updated_at) : null,
-    note: decryptText(r.note_enc ? String(r.note_enc) : ''),
-    note_updated_at: r.note_updated_at ? String(r.note_updated_at) : null,
-    track_count: Number(r.track_count || 0),
-    rated_track_count: Number(r.rated_track_count || 0),
-    average_track_rating:
-      r.average_track_rating !== null && r.average_track_rating !== undefined
-        ? Number(r.average_track_rating)
-        : null,
-    best_song_id:
-      r.best_song_id !== null && r.best_song_id !== undefined ? Number(r.best_song_id) : null,
-    best_song_title: r.best_song_title ? String(r.best_song_title) : null,
-    is_hidden: Boolean(Number(r.is_hidden || 0)),
-  }));
+function mapReleaseRows(
+  rows: Record<string, unknown>[],
+  releaseTagMap?: Map<number, UserTagDTO[]>
+): ReleaseDTO[] {
+  return rows.map((r) => {
+    const id = Number(r.id);
+    return {
+      id,
+      artist_id: Number(r.artist_id),
+      artist_name: String(r.artist_name || ''),
+      artist_slug: String(r.artist_slug || ''),
+      slug: String(r.slug),
+      title: String(r.title),
+      category: r.category as ReleaseDTO['category'],
+      release_type: r.release_type as ReleaseDTO['release_type'],
+      release_date: r.release_date ? String(r.release_date) : null,
+      release_year: r.release_year !== null ? Number(r.release_year) : null,
+      cover_url: r.cover_url ? String(r.cover_url) : null,
+      spotify_id: r.spotify_id ? String(r.spotify_id) : null,
+      spotify_url: r.spotify_url ? String(r.spotify_url) : null,
+      is_alt_or_secondary: Boolean(r.is_alt_or_secondary),
+      is_verified: Boolean(r.is_verified),
+      verification_note: r.verification_note ? String(r.verification_note) : null,
+      created_at: String(r.created_at),
+      rating: r.rating !== null && r.rating !== undefined ? Number(r.rating) : null,
+      rated_at: r.rating_rated_at ? String(r.rating_rated_at) : (r.rating_updated_at ? String(r.rating_updated_at) : null),
+      rating_updated_at: r.rating_updated_at ? String(r.rating_updated_at) : null,
+      note: decryptText(r.note_enc ? String(r.note_enc) : ''),
+      note_updated_at: r.note_updated_at ? String(r.note_updated_at) : null,
+      track_count: Number(r.track_count || 0),
+      rated_track_count: Number(r.rated_track_count || 0),
+      average_track_rating:
+        r.average_track_rating !== null && r.average_track_rating !== undefined
+          ? Number(r.average_track_rating)
+          : null,
+      best_song_id:
+        r.best_song_id !== null && r.best_song_id !== undefined ? Number(r.best_song_id) : null,
+      best_song_title: r.best_song_title ? String(r.best_song_title) : null,
+      is_hidden: Boolean(Number(r.is_hidden || 0)),
+      criteria: parseCriteriaJson(r.criteria_json),
+      tags: releaseTagMap?.get(id) || [],
+    };
+  });
 }
 
 async function queryArtistsSummary(db: Db, userId: number): Promise<ArtistSummary[]> {
@@ -581,6 +707,7 @@ app.get('/api/global/stats', requireAuth, async (req, res) => {
       pr.release_type AS primary_release_type,
       sr.rating,
       sr.rank_order,
+      sr.criteria_json,
       sr.rated_at AS rating_rated_at,
       sr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
@@ -602,6 +729,7 @@ app.get('/api/global/stats', requireAuth, async (req, res) => {
       a.name AS artist_name,
       a.slug AS artist_slug,
       rr.rating,
+      rr.criteria_json,
       rr.rated_at AS rating_rated_at,
       rr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
@@ -827,6 +955,7 @@ app.get('/api/stats', requireAuth, async (req, res) => {
       pr.release_type AS primary_release_type,
       sr.rating,
       sr.rank_order,
+      sr.criteria_json,
       sr.rated_at AS rating_rated_at,
       sr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
@@ -849,6 +978,7 @@ app.get('/api/stats', requireAuth, async (req, res) => {
       a.name AS artist_name,
       a.slug AS artist_slug,
       rr.rating,
+      rr.criteria_json,
       rr.rated_at AS rating_rated_at,
       rr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
@@ -956,6 +1086,7 @@ app.get('/api/songs', requireAuth, async (req, res) => {
   const maxRating =
     req.query.maxRating !== undefined && req.query.maxRating !== '' ? Number(req.query.maxRating) : null;
   const year = req.query.year !== undefined && req.query.year !== '' ? Number(req.query.year) : null;
+  const tagId = req.query.tagId !== undefined && req.query.tagId !== '' ? Number(req.query.tagId) : null;
   const standaloneOnly = req.query.standaloneOnly === '1';
   const sortBy = String(req.query.sortBy || 'release_date');
   const sortDir = String(req.query.sortDir || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
@@ -1044,6 +1175,13 @@ app.get('/api/songs', requireAuth, async (req, res) => {
     )`);
     params.push(year, year);
   }
+  if (tagId !== null && Number.isInteger(tagId) && tagId > 0) {
+    where.push(`EXISTS (
+      SELECT 1 FROM rating_tags rtg
+      WHERE rtg.user_id = ? AND rtg.target_type = 'song' AND rtg.target_id = s.id AND rtg.tag_id = ?
+    )`);
+    params.push(userId, tagId);
+  }
 
   let orderClause = '';
   switch (sortBy) {
@@ -1077,6 +1215,7 @@ app.get('/api/songs', requireAuth, async (req, res) => {
       pr.release_type AS primary_release_type,
       sr.rating,
       sr.rank_order,
+      sr.criteria_json,
       sr.rated_at AS rating_rated_at,
       sr.updated_at AS rating_updated_at,
       CASE WHEN ua.artist_id IS NULL THEN 1 ELSE 0 END AS is_standalone,
@@ -1150,6 +1289,85 @@ app.put('/api/songs/reorder', requireAuth, async (req, res) => {
   res.json({ ok: true, rating, orderedSongIds: mergedOrder });
 });
 
+app.put('/api/songs/ratings/bulk', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const userId = req.user!.id;
+  const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (rawItems.length === 0 || rawItems.length > 50) {
+    res.status(400).json({ error: 'Передайте від 1 до 50 треків для збереження.' });
+    return;
+  }
+
+  const normalized: { songId: number; rating: number; rankOrder: number | null }[] = [];
+  for (const item of rawItems) {
+    const songId = Number((item as Record<string, unknown>)?.songId);
+    const parsed = parseRatingInput((item as Record<string, unknown>)?.rating);
+    const rawOrder = (item as Record<string, unknown>)?.rankOrder;
+    const rankOrder =
+      rawOrder !== undefined && rawOrder !== null && Number.isInteger(Number(rawOrder))
+        ? Number(rawOrder)
+        : null;
+    if (!Number.isInteger(songId) || songId <= 0 || parsed === null || parsed === 'invalid') {
+      res.status(400).json({ error: 'Кожен трек повинен мати коректну оцінку від 0 до 100.' });
+      return;
+    }
+    normalized.push({ songId, rating: parsed, rankOrder });
+  }
+
+  const now = new Date().toISOString();
+  const historyNote =
+    typeof req.body?.note === 'string' && req.body.note.trim()
+      ? req.body.note.trim().slice(0, 200)
+      : 'Track Duel';
+
+  for (const item of normalized) {
+    const prevSong = await db.get<{ rating: number | null }>(
+      `SELECT rating FROM song_ratings WHERE user_id = ? AND song_id = ?`,
+      [userId, item.songId]
+    );
+    const oldRating =
+      prevSong && prevSong.rating !== null && prevSong.rating !== undefined
+        ? Number(prevSong.rating)
+        : null;
+
+    await db.run(
+      `INSERT INTO song_ratings (user_id, song_id, rating, rank_order, rated_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, song_id) DO UPDATE SET
+         rating = excluded.rating,
+         rank_order = excluded.rank_order,
+         rated_at = excluded.rated_at,
+         updated_at = excluded.updated_at`,
+      [userId, item.songId, item.rating, item.rankOrder, now, now]
+    );
+    await recordRatingHistory(db, userId, 'song', item.songId, oldRating, item.rating, historyNote, now);
+
+    const singles = await fetchSingleTrackReleasesForSong(db, item.songId);
+    for (const relId of singles) {
+      const prevRel = await db.get<{ rating: number | null }>(
+        `SELECT rating FROM release_ratings WHERE user_id = ? AND release_id = ?`,
+        [userId, relId]
+      );
+      const oldRelRating =
+        prevRel && prevRel.rating !== null && prevRel.rating !== undefined
+          ? Number(prevRel.rating)
+          : null;
+      await db.run(
+        `INSERT INTO release_ratings (user_id, release_id, rating, rated_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, release_id) DO UPDATE SET
+           rating = excluded.rating,
+           rated_at = excluded.rated_at,
+           updated_at = excluded.updated_at`,
+        [userId, relId, item.rating, now, now]
+      );
+      await recordRatingHistory(db, userId, 'release', relId, oldRelRating, item.rating, historyNote, now);
+    }
+  }
+
+  res.json({ ok: true, count: normalized.length, updatedAt: now });
+});
+
 app.put('/api/songs/:id/rating', requireAuth, async (req, res) => {
   const db = await getDb();
   const userId = req.user!.id;
@@ -1160,46 +1378,72 @@ app.put('/api/songs/:id/rating', requireAuth, async (req, res) => {
     return;
   }
 
+  const criteriaParsed = parseCriteriaInput(req.body?.criteria, SONG_CRITERIA_KEYS);
+  if (criteriaParsed === 'invalid') {
+    res.status(400).json({ error: 'Критерії оцінки повинні бути цілими числами від 0 до 100.' });
+    return;
+  }
+  const hasCriteriaField = Object.prototype.hasOwnProperty.call(req.body || {}, 'criteria');
+
   const exists = await db.get(`SELECT id FROM songs WHERE id = ?`, [songId]);
   if (!exists) {
     res.status(404).json({ error: 'Композицію не знайдено.' });
     return;
   }
 
-  const now = new Date().toISOString();
-  const singleTrackReleases = await db.all<{ release_id: number }>(
-    `SELECT rs.release_id
-     FROM release_songs rs
-     JOIN releases r ON r.id = rs.release_id
-     WHERE rs.song_id = ?
-       AND (r.release_type = 'single' OR r.category = 'Singles')
-       AND (SELECT COUNT(DISTINCT rs2.song_id) FROM release_songs rs2 WHERE rs2.release_id = rs.release_id) = 1`,
-    [songId]
+  const prevRow = await db.get<{ rating: number | null; criteria_json: string | null }>(
+    `SELECT rating, criteria_json FROM song_ratings WHERE user_id = ? AND song_id = ?`,
+    [userId, songId]
   );
+  const oldRating =
+    prevRow && prevRow.rating !== null && prevRow.rating !== undefined ? Number(prevRow.rating) : null;
+  const nextCriteriaJson = hasCriteriaField
+    ? criteriaParsed
+      ? JSON.stringify(criteriaParsed)
+      : null
+    : prevRow?.criteria_json || null;
+
+  const now = new Date().toISOString();
+  const historyNote = req.body?.reason ?? req.body?.historyNote ?? null;
+  const singleTrackReleases = await fetchSingleTrackReleasesForSong(db, songId);
 
   if (parsed === null) {
     await db.run('DELETE FROM song_ratings WHERE user_id = ? AND song_id = ?', [userId, songId]);
-    for (const sr of singleTrackReleases) {
-      await db.run('DELETE FROM release_ratings WHERE user_id = ? AND release_id = ?', [
-        userId,
-        Number(sr.release_id),
-      ]);
+    await recordRatingHistory(db, userId, 'song', songId, oldRating, null, historyNote, now);
+    for (const relId of singleTrackReleases) {
+      const prevRel = await db.get<{ rating: number | null }>(
+        `SELECT rating FROM release_ratings WHERE user_id = ? AND release_id = ?`,
+        [userId, relId]
+      );
+      const oldRel =
+        prevRel && prevRel.rating !== null && prevRel.rating !== undefined ? Number(prevRel.rating) : null;
+      await db.run('DELETE FROM release_ratings WHERE user_id = ? AND release_id = ?', [userId, relId]);
+      await recordRatingHistory(db, userId, 'release', relId, oldRel, null, historyNote, now);
     }
-    res.json({ songId, rating: null, ratedAt: null, updatedAt: now });
+    res.json({ songId, rating: null, criteria: null, ratedAt: null, updatedAt: now });
     return;
   }
 
   await db.run(
-    `INSERT INTO song_ratings (user_id, song_id, rating, rank_order, rated_at, updated_at)
-     VALUES (?, ?, ?, NULL, ?, ?)
+    `INSERT INTO song_ratings (user_id, song_id, rating, rank_order, criteria_json, rated_at, updated_at)
+     VALUES (?, ?, ?, NULL, ?, ?, ?)
      ON CONFLICT(user_id, song_id) DO UPDATE SET
        rank_order = CASE WHEN song_ratings.rating = excluded.rating THEN song_ratings.rank_order ELSE NULL END,
        rating = excluded.rating,
+       criteria_json = excluded.criteria_json,
        rated_at = excluded.rated_at,
        updated_at = excluded.updated_at`,
-    [userId, songId, parsed, now, now]
+    [userId, songId, parsed, nextCriteriaJson, now, now]
   );
-  for (const sr of singleTrackReleases) {
+  await recordRatingHistory(db, userId, 'song', songId, oldRating, parsed, historyNote, now);
+
+  for (const relId of singleTrackReleases) {
+    const prevRel = await db.get<{ rating: number | null }>(
+      `SELECT rating FROM release_ratings WHERE user_id = ? AND release_id = ?`,
+      [userId, relId]
+    );
+    const oldRel =
+      prevRel && prevRel.rating !== null && prevRel.rating !== undefined ? Number(prevRel.rating) : null;
     await db.run(
       `INSERT INTO release_ratings (user_id, release_id, rating, rated_at, updated_at)
        VALUES (?, ?, ?, ?, ?)
@@ -1207,10 +1451,17 @@ app.put('/api/songs/:id/rating', requireAuth, async (req, res) => {
          rating = excluded.rating,
          rated_at = excluded.rated_at,
          updated_at = excluded.updated_at`,
-      [userId, Number(sr.release_id), parsed, now, now]
+      [userId, relId, parsed, now, now]
     );
+    await recordRatingHistory(db, userId, 'release', relId, oldRel, parsed, historyNote, now);
   }
-  res.json({ songId, rating: parsed, ratedAt: now, updatedAt: now });
+  res.json({
+    songId,
+    rating: parsed,
+    criteria: parseCriteriaJson(nextCriteriaJson),
+    ratedAt: now,
+    updatedAt: now,
+  });
 });
 
 app.put('/api/songs/:id/note', requireAuth, async (req, res) => {
@@ -1264,6 +1515,7 @@ app.get('/api/releases', requireAuth, async (req, res) => {
   const maxRating =
     req.query.maxRating !== undefined && req.query.maxRating !== '' ? Number(req.query.maxRating) : null;
   const year = req.query.year !== undefined && req.query.year !== '' ? Number(req.query.year) : null;
+  const tagId = req.query.tagId !== undefined && req.query.tagId !== '' ? Number(req.query.tagId) : null;
   const sortBy = String(req.query.sortBy || 'release_date');
   const sortDir = String(req.query.sortDir || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
   const hiddenFilter =
@@ -1321,6 +1573,13 @@ app.get('/api/releases', requireAuth, async (req, res) => {
     where.push('r.release_year = ?');
     params.push(year);
   }
+  if (tagId !== null && Number.isInteger(tagId) && tagId > 0) {
+    where.push(`EXISTS (
+      SELECT 1 FROM rating_tags rtg
+      WHERE rtg.user_id = ? AND rtg.target_type = 'release' AND rtg.target_id = r.id AND rtg.tag_id = ?
+    )`);
+    params.push(userId, tagId);
+  }
 
   let orderClause = '';
   switch (sortBy) {
@@ -1347,6 +1606,7 @@ app.get('/api/releases', requireAuth, async (req, res) => {
       a.name AS artist_name,
       a.slug AS artist_slug,
       rr.rating,
+      rr.criteria_json,
       rr.rated_at AS rating_rated_at,
       rr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
@@ -1388,7 +1648,12 @@ app.get('/api/releases', requireAuth, async (req, res) => {
       artistId ? [userId, userId, artistId] : [userId, userId]
     ),
   ]);
-  const releases = mapReleaseRows(rows);
+  const releaseTagMap = await fetchReleaseTagsMap(
+    db,
+    userId,
+    rows.map((r) => Number(r.id))
+  );
+  const releases = mapReleaseRows(rows, releaseTagMap);
   res.json({
     total: releases.length,
     hiddenTotal: Number(hiddenCountRow?.cnt || 0),
@@ -1514,6 +1779,7 @@ app.get('/api/releases/:idOrSlug', requireAuth, async (req, res) => {
       a.name AS artist_name,
       a.slug AS artist_slug,
       rr.rating,
+      rr.criteria_json,
       rr.rated_at AS rating_rated_at,
       rr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
@@ -1567,6 +1833,7 @@ app.get('/api/releases/:idOrSlug', requireAuth, async (req, res) => {
       pr.release_type AS primary_release_type,
       sr.rating,
       sr.rank_order,
+      sr.criteria_json,
       sr.rated_at AS rating_rated_at,
       sr.updated_at AS rating_updated_at,
       COALESCE(n.content_enc, '') AS note_enc,
@@ -1583,7 +1850,10 @@ app.get('/api/releases/:idOrSlug', requireAuth, async (req, res) => {
     [userId, userId, releaseId]
   );
 
-  const hydrated = await hydrateSongs(db, trackRows, userId);
+  const [hydrated, relTagMap] = await Promise.all([
+    hydrateSongs(db, trackRows, userId),
+    fetchReleaseTagsMap(db, userId, [releaseId]),
+  ]);
   const tracks = hydrated.map((song, idx) => ({
     ...song,
     track_number: Number(trackRows[idx].track_number),
@@ -1594,7 +1864,7 @@ app.get('/api/releases/:idOrSlug', requireAuth, async (req, res) => {
   }));
 
   res.json({
-    ...mapReleaseRows([relRow])[0],
+    ...mapReleaseRows([relRow], relTagMap)[0],
     tracks,
   });
 });
@@ -1702,6 +1972,13 @@ app.put('/api/releases/:id/rating', requireAuth, async (req, res) => {
     return;
   }
 
+  const criteriaParsed = parseCriteriaInput(req.body?.criteria, RELEASE_CRITERIA_KEYS);
+  if (criteriaParsed === 'invalid') {
+    res.status(400).json({ error: 'Критерії оцінки повинні бути цілими числами від 0 до 100.' });
+    return;
+  }
+  const hasCriteriaField = Object.prototype.hasOwnProperty.call(req.body || {}, 'criteria');
+
   const exists = await db.get<{ id: number; release_type: string; category: string }>(
     `SELECT r.id, r.release_type, r.category FROM releases r
      JOIN user_artists ua ON ua.artist_id = r.artist_id AND ua.user_id = ?
@@ -1712,6 +1989,20 @@ app.put('/api/releases/:id/rating', requireAuth, async (req, res) => {
     res.status(404).json({ error: 'Реліз не знайдено.' });
     return;
   }
+
+  const prevRelRow = await db.get<{ rating: number | null; criteria_json: string | null }>(
+    `SELECT rating, criteria_json FROM release_ratings WHERE user_id = ? AND release_id = ?`,
+    [userId, releaseId]
+  );
+  const oldRelRating =
+    prevRelRow && prevRelRow.rating !== null && prevRelRow.rating !== undefined
+      ? Number(prevRelRow.rating)
+      : null;
+  const nextCriteriaJson = hasCriteriaField
+    ? criteriaParsed
+      ? JSON.stringify(criteriaParsed)
+      : null
+    : prevRelRow?.criteria_json || null;
 
   let singleSongId: number | null = null;
   if (exists.release_type === 'single' || exists.category === 'Singles') {
@@ -1725,31 +2016,52 @@ app.put('/api/releases/:id/rating', requireAuth, async (req, res) => {
   }
 
   const now = new Date().toISOString();
+  const historyNote = req.body?.reason ?? req.body?.historyNote ?? null;
   if (parsed === null) {
     await db.run('DELETE FROM release_ratings WHERE user_id = ? AND release_id = ?', [
       userId,
       releaseId,
     ]);
+    await recordRatingHistory(db, userId, 'release', releaseId, oldRelRating, null, historyNote, now);
     if (singleSongId !== null) {
+      const prevSong = await db.get<{ rating: number | null }>(
+        `SELECT rating FROM song_ratings WHERE user_id = ? AND song_id = ?`,
+        [userId, singleSongId]
+      );
+      const oldSongRating =
+        prevSong && prevSong.rating !== null && prevSong.rating !== undefined
+          ? Number(prevSong.rating)
+          : null;
       await db.run('DELETE FROM song_ratings WHERE user_id = ? AND song_id = ?', [
         userId,
         singleSongId,
       ]);
+      await recordRatingHistory(db, userId, 'song', singleSongId, oldSongRating, null, historyNote, now);
     }
-    res.json({ releaseId, rating: null, ratedAt: null, updatedAt: now });
+    res.json({ releaseId, rating: null, criteria: null, ratedAt: null, updatedAt: now });
     return;
   }
 
   await db.run(
-    `INSERT INTO release_ratings (user_id, release_id, rating, rated_at, updated_at)
-     VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO release_ratings (user_id, release_id, rating, criteria_json, rated_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, release_id) DO UPDATE SET
        rating = excluded.rating,
+       criteria_json = excluded.criteria_json,
        rated_at = excluded.rated_at,
        updated_at = excluded.updated_at`,
-    [userId, releaseId, parsed, now, now]
+    [userId, releaseId, parsed, nextCriteriaJson, now, now]
   );
+  await recordRatingHistory(db, userId, 'release', releaseId, oldRelRating, parsed, historyNote, now);
   if (singleSongId !== null) {
+    const prevSong = await db.get<{ rating: number | null }>(
+      `SELECT rating FROM song_ratings WHERE user_id = ? AND song_id = ?`,
+      [userId, singleSongId]
+    );
+    const oldSongRating =
+      prevSong && prevSong.rating !== null && prevSong.rating !== undefined
+        ? Number(prevSong.rating)
+        : null;
     await db.run(
       `INSERT INTO song_ratings (user_id, song_id, rating, rank_order, rated_at, updated_at)
        VALUES (?, ?, ?, NULL, ?, ?)
@@ -1760,8 +2072,165 @@ app.put('/api/releases/:id/rating', requireAuth, async (req, res) => {
          updated_at = excluded.updated_at`,
       [userId, singleSongId, parsed, now, now]
     );
+    await recordRatingHistory(db, userId, 'song', singleSongId, oldSongRating, parsed, historyNote, now);
   }
-  res.json({ releaseId, rating: parsed, ratedAt: now, updatedAt: now });
+  res.json({
+    releaseId,
+    rating: parsed,
+    criteria: parseCriteriaJson(nextCriteriaJson),
+    ratedAt: now,
+    updatedAt: now,
+  });
+});
+
+app.get('/api/ratings/:targetType/:targetId/history', requireAuth, async (req, res) => {
+  const targetType = req.params.targetType === 'release' ? 'release' : req.params.targetType === 'song' ? 'song' : null;
+  const targetId = Number(req.params.targetId);
+  if (!targetType || !Number.isInteger(targetId) || targetId <= 0) {
+    res.status(400).json({ error: 'Некоректний об’єкт історії.' });
+    return;
+  }
+  const db = await getDb();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT id, target_type, target_id, old_rating, new_rating, note, changed_at
+     FROM rating_history
+     WHERE user_id = ? AND target_type = ? AND target_id = ?
+     ORDER BY changed_at DESC, id DESC
+     LIMIT 30`,
+    [req.user!.id, targetType, targetId]
+  );
+  res.json({
+    history: rows.map((r) => ({
+      id: Number(r.id),
+      targetType: r.target_type as 'song' | 'release',
+      targetId: Number(r.target_id),
+      oldRating: r.old_rating !== null && r.old_rating !== undefined ? Number(r.old_rating) : null,
+      newRating: r.new_rating !== null && r.new_rating !== undefined ? Number(r.new_rating) : null,
+      note: r.note ? String(r.note) : null,
+      changedAt: String(r.changed_at),
+    })),
+  });
+});
+
+app.get('/api/tags', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT id, name, color FROM user_tags WHERE user_id = ? ORDER BY lower(name) ASC`,
+    [req.user!.id]
+  );
+  res.json({
+    tags: rows.map((r) => ({ id: Number(r.id), name: String(r.name), color: String(r.color) })),
+  });
+});
+
+app.post('/api/tags', requireAuth, async (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 24);
+  const rawColor = String(req.body?.color || '#e09f5a').trim();
+  const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#e09f5a';
+  if (!name) {
+    res.status(400).json({ error: 'Введіть назву тега.' });
+    return;
+  }
+  const db = await getDb();
+  const existing = await db.get<{ id: number; name: string; color: string }>(
+    `SELECT id, name, color FROM user_tags WHERE user_id = ? AND lower(name) = lower(?)`,
+    [req.user!.id, name]
+  );
+  if (existing) {
+    res.json({ tag: { id: Number(existing.id), name: existing.name, color: existing.color } });
+    return;
+  }
+  const ins = await db.run(
+    `INSERT INTO user_tags (user_id, name, color, created_at) VALUES (?, ?, ?, ?)`,
+    [req.user!.id, name, color, new Date().toISOString()]
+  );
+  res.status(201).json({ tag: { id: ins.lastInsertRowid, name, color } });
+});
+
+app.delete('/api/tags/:id', requireAuth, async (req, res) => {
+  const tagId = Number(req.params.id);
+  if (!Number.isInteger(tagId) || tagId <= 0) {
+    res.status(400).json({ error: 'Invalid tag id' });
+    return;
+  }
+  const db = await getDb();
+  await db.run(`DELETE FROM user_tags WHERE id = ? AND user_id = ?`, [tagId, req.user!.id]);
+  res.json({ ok: true });
+});
+
+app.put('/api/ratings/:targetType/:targetId/tags', requireAuth, async (req, res) => {
+  const targetType =
+    req.params.targetType === 'release' ? 'release' : req.params.targetType === 'song' ? 'song' : null;
+  const targetId = Number(req.params.targetId);
+  const rawTagIds: unknown[] = Array.isArray(req.body?.tagIds) ? req.body.tagIds : [];
+  const tagIds = Array.from(
+    new Set(rawTagIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))
+  ).slice(0, 5);
+
+  if (!targetType || !Number.isInteger(targetId) || targetId <= 0) {
+    res.status(400).json({ error: 'Некоректний об’єкт для тегів.' });
+    return;
+  }
+
+  const db = await getDb();
+  const userId = req.user!.id;
+  await db.run(
+    `DELETE FROM rating_tags WHERE user_id = ? AND target_type = ? AND target_id = ?`,
+    [userId, targetType, targetId]
+  );
+  const now = new Date().toISOString();
+  if (tagIds.length > 0) {
+    const ph = tagIds.map(() => '?').join(',');
+    const validTags = await db.all<{ id: number }>(
+      `SELECT id FROM user_tags WHERE user_id = ? AND id IN (${ph})`,
+      [userId, ...tagIds]
+    );
+    for (const vt of validTags) {
+      await db.run(
+        `INSERT OR IGNORE INTO rating_tags (user_id, target_type, target_id, tag_id, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [userId, targetType, targetId, Number(vt.id), now]
+      );
+    }
+  }
+  const rows = await db.all<Record<string, unknown>>(
+    `SELECT ut.id, ut.name, ut.color
+     FROM rating_tags rt
+     JOIN user_tags ut ON ut.id = rt.tag_id
+     WHERE rt.user_id = ? AND rt.target_type = ? AND rt.target_id = ?
+     ORDER BY lower(ut.name) ASC`,
+    [userId, targetType, targetId]
+  );
+  res.json({
+    tags: rows.map((r) => ({ id: Number(r.id), name: String(r.name), color: String(r.color) })),
+  });
+});
+
+app.get('/api/public/stats', async (_req, res) => {
+  const db = await getDb();
+  const row = await db.get<{
+    artists: number;
+    releases: number;
+    songs: number;
+    songRatings: number;
+    releaseRatings: number;
+    users: number;
+  }>(`
+    SELECT
+      (SELECT COUNT(*) FROM artists) AS artists,
+      (SELECT COUNT(*) FROM releases) AS releases,
+      (SELECT COUNT(*) FROM songs) AS songs,
+      (SELECT COUNT(*) FROM song_ratings WHERE rating IS NOT NULL) AS songRatings,
+      (SELECT COUNT(*) FROM release_ratings WHERE rating IS NOT NULL) AS releaseRatings,
+      (SELECT COUNT(*) FROM users) AS users
+  `);
+  res.json({
+    artists: Number(row?.artists || 0),
+    releases: Number(row?.releases || 0),
+    songs: Number(row?.songs || 0),
+    ratings: Number(row?.songRatings || 0) + Number(row?.releaseRatings || 0),
+    users: Number(row?.users || 0),
+  });
 });
 
 app.put('/api/releases/:id/note', requireAuth, async (req, res) => {

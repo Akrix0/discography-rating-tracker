@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  Ban,
   Check,
   Copy,
   Disc3,
   Eye,
   EyeOff,
+  Flag,
   HeartHandshake,
   Loader2,
   Lock,
@@ -17,6 +18,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
@@ -30,6 +32,7 @@ type ProfileTab = 'songs' | 'releases' | 'friends' | 'followers' | 'following';
 export function UserProfilePage() {
   const { idOrSlug } = useParams();
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { t, lang } = usePreferences();
 
@@ -37,6 +40,11 @@ export function UserProfilePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
+  const [blockBusy, setBlockBusy] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [reportSent, setReportSent] = useState(false);
+  const [reportBusy, setReportBusy] = useState(false);
   const [busyConnUserId, setBusyConnUserId] = useState<number | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
@@ -250,7 +258,7 @@ export function UserProfilePage() {
           >
             {t.openProfileBtn}
           </Link>
-          {!isMe && (
+          {user && !isMe && (
             <button
               type="button"
               disabled={busy}
@@ -286,10 +294,10 @@ export function UserProfilePage() {
     <div className="space-y-6 sm:space-y-8 max-w-5xl">
       <div>
         <Link
-          to="/friends"
+          to={user ? '/friends' : '/'}
           className="text-xs sm:text-sm text-[#9ca3af] hover:text-[#f3efe6] transition-colors"
         >
-          {t.backToMyProfile}
+          {user ? t.backToMyProfile : lang === 'uk' ? '← На головну' : '← Back to Home'}
         </Link>
       </div>
 
@@ -419,43 +427,126 @@ export function UserProfilePage() {
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
-          {relationship.isFriend && (
-            <Link
-              to={`/messages?user=${profile.id}`}
-              className="w-full sm:w-auto justify-center h-10 px-4 rounded-xl bg-[#5fb38e]/15 hover:bg-[#5fb38e]/25 text-[#5fb38e] border border-[#5fb38e]/35 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
-            >
-              <MessageSquare className="w-4 h-4" />
-              <span>{t.chatSendMessageToUser}</span>
-            </Link>
-          )}
-          <button
-            type="button"
-            disabled={followBusy}
-            onClick={() => void handleFollowToggle()}
-            className={`w-full sm:w-auto justify-center h-10 px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ${
-              relationship.iFollow
-                ? 'bg-white/[0.05] hover:bg-[#d95d4e]/20 text-[#f3efe6] hover:text-[#e87c6f] border-white/15'
-                : 'bg-[#d95d4e] hover:bg-[#c84d3e] text-white border-transparent'
-            }`}
-          >
-            {followBusy ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : relationship.iFollow ? (
-              <UserMinus className="w-4 h-4" />
-            ) : (
-              <UserPlus className="w-4 h-4" />
+        {user ? (
+          <div className="flex flex-wrap sm:flex-nowrap items-stretch sm:items-center gap-2 shrink-0">
+            {relationship.isFriend && (
+              <Link
+                to={`/messages?user=${profile.id}`}
+                className="w-full sm:w-auto justify-center h-10 px-4 rounded-xl bg-[#5fb38e]/15 hover:bg-[#5fb38e]/25 text-[#5fb38e] border border-[#5fb38e]/35 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>{t.chatSendMessageToUser}</span>
+              </Link>
             )}
-            <span>
-              {relationship.iFollow
-                ? t.unfollowBtn
-                : relationship.followsMe
-                ? t.followBackBtn
-                : t.followBtn}
-            </span>
-          </button>
-        </div>
+            <button
+              type="button"
+              disabled={followBusy}
+              onClick={() => void handleFollowToggle()}
+              className={`w-full sm:w-auto justify-center h-10 px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 border transition-colors shrink-0 ${
+                relationship.iFollow
+                  ? 'bg-white/[0.05] hover:bg-[#d95d4e]/20 text-[#f3efe6] hover:text-[#e87c6f] border-white/15'
+                  : 'bg-[#d95d4e] hover:bg-[#c84d3e] text-white border-transparent'
+              }`}
+            >
+              {followBusy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : relationship.iFollow ? (
+                <UserMinus className="w-4 h-4" />
+              ) : (
+                <UserPlus className="w-4 h-4" />
+              )}
+              <span>
+                {relationship.iFollow
+                  ? t.unfollowBtn
+                  : relationship.followsMe
+                  ? t.followBackBtn
+                  : t.followBtn}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={blockBusy}
+              title={lang === 'uk' ? 'Заблокувати користувача' : 'Block user'}
+              onClick={async () => {
+                setBlockBusy(true);
+                try {
+                  await api.blockUser(profile.slug || profile.id);
+                  navigate('/friends');
+                } finally {
+                  setBlockBusy(false);
+                }
+              }}
+              className="h-10 px-3 rounded-xl bg-white/[0.04] hover:bg-[#d95d4e]/20 border border-white/10 text-xs text-[#9ca3af] hover:text-[#e87c6f] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Ban className="w-4 h-4" />
+              <span className="hidden sm:inline">{lang === 'uk' ? 'Блок' : 'Block'}</span>
+            </button>
+            <button
+              type="button"
+              title={lang === 'uk' ? 'Поскаржитись' : 'Report'}
+              onClick={() => {
+                setReportOpen((v) => !v);
+                setReportSent(false);
+              }}
+              className="h-10 px-3 rounded-xl bg-white/[0.04] hover:bg-[#e09f5a]/20 border border-white/10 text-xs text-[#9ca3af] hover:text-[#e09f5a] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Flag className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <Link
+            to="/login"
+            className="h-10 px-4 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] text-[#0b0c10] text-xs sm:text-sm font-semibold inline-flex items-center justify-center shrink-0"
+          >
+            {lang === 'uk' ? 'Увійти для взаємодії' : 'Sign in to interact'}
+          </Link>
+        )}
       </section>
+
+      {reportOpen && user && (
+        <div className="rounded-2xl bg-[#13151c] border border-[#e09f5a]/35 p-4 space-y-2.5">
+          <div className="text-xs font-semibold text-[#f3efe6]">
+            {lang === 'uk' ? `Скарга на ${profile.displayName}` : `Report ${profile.displayName}`}
+          </div>
+          {reportSent ? (
+            <p className="text-xs text-[#5fb38e]">
+              {lang === 'uk' ? 'Скаргу надіслано адміністратору.' : 'Report submitted to moderators.'}
+            </p>
+          ) : (
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                maxLength={500}
+                placeholder={lang === 'uk' ? 'Опишіть причину скарги…' : 'Describe the reason…'}
+                className="flex-1 h-9 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-xs text-[#f3efe6]"
+              />
+              <button
+                type="button"
+                disabled={reportBusy || reportReason.trim().length < 3}
+                onClick={async () => {
+                  setReportBusy(true);
+                  try {
+                    await api.createReport({
+                      targetUserId: profile.id,
+                      targetType: 'user',
+                      reason: reportReason.trim(),
+                    });
+                    setReportSent(true);
+                    setReportReason('');
+                  } finally {
+                    setReportBusy(false);
+                  }
+                }}
+                className="h-9 px-4 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
+              >
+                {lang === 'uk' ? 'Надіслати скаргу' : 'Submit report'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Unified Profile Tabs */}
       <div className="space-y-5">

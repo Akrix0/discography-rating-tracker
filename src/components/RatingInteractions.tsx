@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Loader2, MessageCircle, Pencil, Reply, Send, Trash2, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
+import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
 import type { RatingCommentDTO, ReactionKey, ReactionSummary } from '../types';
 import { ReactionBar } from './AppleEmoji';
@@ -24,6 +26,7 @@ export function RatingInteractions({
   defaultOpen = false,
   inlineCompact = false,
 }: RatingInteractionsProps) {
+  const { user } = useAuth();
   const { t, lang } = usePreferences();
 
   const [reactions, setReactions] = useState<ReactionSummary[]>(initialReactions);
@@ -172,8 +175,10 @@ export function RatingInteractions({
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <ReactionBar
           reactions={reactions}
-          onReact={(emoji) => void handleToggleRatingReaction(emoji)}
-          disabled={reactingBusy}
+          onReact={(emoji) => {
+            if (user) void handleToggleRatingReaction(emoji);
+          }}
+          disabled={reactingBusy || !user}
           compact
         />
 
@@ -326,8 +331,10 @@ export function RatingInteractions({
                     <div className="pt-0.5">
                       <ReactionBar
                         reactions={c.reactions}
-                        onReact={(emoji) => void handleToggleCommentReaction(c, emoji)}
-                        disabled={busy}
+                        onReact={(emoji) => {
+                          if (user) void handleToggleCommentReaction(c, emoji);
+                        }}
+                        disabled={busy || !user}
                         compact
                       />
                     </div>
@@ -339,47 +346,60 @@ export function RatingInteractions({
 
           {error && <div className="text-xs text-[#e87c6f]">{error}</div>}
 
-          <form onSubmit={(e) => void handleSendComment(e)} className="space-y-2">
-            {replyTo && (
-              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#e09f5a]/10 border border-[#e09f5a]/30 text-xs">
-                <div className="min-w-0 truncate text-[#d1d5db]">
-                  <span className="text-[#e09f5a] font-semibold">
-                    {t.replyingToLabel} @{replyTo.author.slug}:
-                  </span>{' '}
-                  {replyTo.content}
+          {user ? (
+            <form onSubmit={(e) => void handleSendComment(e)} className="space-y-2">
+              {replyTo && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#e09f5a]/10 border border-[#e09f5a]/30 text-xs">
+                  <div className="min-w-0 truncate text-[#d1d5db]">
+                    <span className="text-[#e09f5a] font-semibold">
+                      {t.replyingToLabel} @{replyTo.author.slug}:
+                    </span>{' '}
+                    {replyTo.content}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReplyTo(null)}
+                    className="text-[#9ca3af] hover:text-[#f3efe6] shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  maxLength={1000}
+                  placeholder={t.writeCommentPlaceholder}
+                  className="flex-1 h-9 px-3 rounded-xl bg-[#13151c] border border-white/10 focus:border-[#e09f5a]/60 text-xs sm:text-sm text-[#f3efe6] placeholder:text-[#6b7280] focus:outline-none"
+                />
                 <button
-                  type="button"
-                  onClick={() => setReplyTo(null)}
-                  className="text-[#9ca3af] hover:text-[#f3efe6] shrink-0 cursor-pointer"
+                  type="submit"
+                  disabled={submitting || !draft.trim()}
+                  className="h-9 px-3.5 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  {submitting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
                 </button>
               </div>
-            )}
-
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                maxLength={1000}
-                placeholder={t.writeCommentPlaceholder}
-                className="flex-1 h-9 px-3 rounded-xl bg-[#13151c] border border-white/10 focus:border-[#e09f5a]/60 text-xs sm:text-sm text-[#f3efe6] placeholder:text-[#6b7280] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={submitting || !draft.trim()}
-                className="h-9 px-3.5 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-              >
-                {submitting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Send className="w-3.5 h-3.5" />
-                )}
-              </button>
+            </form>
+          ) : (
+            <div className="text-[11px] text-[#9ca3af] flex items-center justify-between gap-2 pt-1">
+              <span>
+                {lang === 'uk'
+                  ? 'Увійдіть, щоб залишати коментарі та реакції.'
+                  : 'Sign in to leave comments and reactions.'}
+              </span>
+              <Link to="/login" className="text-[#e09f5a] hover:underline font-semibold shrink-0">
+                {t.signIn}
+              </Link>
             </div>
-          </form>
+          )}
         </div>
       )}
     </div>

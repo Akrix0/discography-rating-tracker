@@ -21,7 +21,7 @@ import { usePlayer } from '../context/PlayerContext';
 import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS } from '../i18n/translations';
 import { formatRelativeRatedAt } from '../utils/formatRelativeTime';
-import { CATEGORY_META, type Song } from '../types';
+import { CATEGORY_META, type RatingCriteria, type Song, type UserTag } from '../types';
 import { RatingControl } from './RatingControl';
 import { SpotifyEmbed } from './SpotifyEmbed';
 import { Tooltip } from './Tooltip';
@@ -51,7 +51,10 @@ interface SongRowProps {
   trackNumber?: number;
   showArtist?: boolean;
   density?: SongDensity;
-  onSongUpdated?: (songId: number, patch: { rating?: number | null; note?: string }) => void;
+  onSongUpdated?: (
+    songId: number,
+    patch: { rating?: number | null; note?: string; criteria?: RatingCriteria | null; tags?: UserTag[] }
+  ) => void;
   currentReleaseId?: number;
   isBestTrackOnCurrentRelease?: boolean;
   bestTrackBusy?: boolean;
@@ -287,6 +290,14 @@ export function SongRow({
                   {t.standaloneBadge}
                 </span>
               )}
+              {(song.tags || []).slice(0, 2).map((tg) => (
+                <span
+                  key={tg.id}
+                  className="hidden sm:inline px-1.5 py-0.2 rounded text-[9px] font-medium bg-white/[0.06] text-[#d1d5db] border border-white/10 shrink-0"
+                >
+                  #{tg.name}
+                </span>
+              ))}
             </div>
 
             <div className="text-[11px] text-[#9ca3af] flex items-center gap-1.5 truncate">
@@ -372,7 +383,10 @@ export function SongRow({
                   compact
                   rating={song.rating}
                   note={song.note}
-                  onSaveRating={(r) => api.saveSongRating(song.id, r)}
+                  historyTarget={{ type: 'song', id: song.id }}
+                  initialCriteria={song.criteria}
+                  initialTags={song.tags}
+                  onSaveRating={(r, opts) => api.saveSongRating(song.id, r, opts)}
                   onSaveNote={(n) => api.saveSongNote(song.id, n)}
                   onUpdated={(patch) => onSongUpdated?.(song.id, patch)}
                   notePlaceholder={t.songNotePlaceholder}
@@ -715,7 +729,10 @@ export function SongRow({
             compact
             rating={song.rating}
             note={song.note}
-            onSaveRating={(r) => api.saveSongRating(song.id, r)}
+            historyTarget={{ type: 'song', id: song.id }}
+            initialCriteria={song.criteria}
+            initialTags={song.tags}
+            onSaveRating={(r, opts) => api.saveSongRating(song.id, r, opts)}
             onSaveNote={(n) => api.saveSongNote(song.id, n)}
             onUpdated={(patch) => onSongUpdated?.(song.id, patch)}
             notePlaceholder={t.songNotePlaceholder}

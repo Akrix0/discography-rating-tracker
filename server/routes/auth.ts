@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { allocateUniqueUserSlug, type Db } from '../db.ts';
 import {
@@ -164,6 +165,32 @@ export function requireAdminUnlocked(getDbFn: () => Promise<Db>) {
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function normalizeRecoveryCode(raw: string): string {
+  return String(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+async function generateRecoveryCodesForUser(db: Db, userId: number): Promise<string[]> {
+  await db.run(`DELETE FROM user_recovery_codes WHERE user_id = ?`, [userId]);
+  const plainCodes: string[] = [];
+  const now = new Date().toISOString();
+  for (let i = 0; i < 8; i++) {
+    let raw = '';
+    for (let j = 0; j < 8; j++) {
+      raw += RECOVERY_ALPHABET[crypto.randomInt(RECOVERY_ALPHABET.length)];
+    }
+    const formatted = `${raw.slice(0, 4)}-${raw.slice(4)}`;
+    plainCodes.push(formatted);
+    await db.run(
+      `INSERT INTO user_recovery_codes (user_id, code_hash, created_at) VALUES (?, ?, ?)`,
+      [userId, sha256Hex(normalizeRecoveryCode(formatted)), now]
+    );
+  }
+  return plainCodes;
+}
 
 export function createAuthRouter(getDbFn: () => Promise<Db>) {
   const router = express.Router();
@@ -218,9 +245,10 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
       await db.run('UPDATE users SET is_admin = 1 WHERE id = ?', [userId]);
     }
     await createSessionForUser(db, userId, req, res);
+    const recoveryCodes = await generateRecoveryCodesForUser(db, userId);
 
     const created = await db.get<Record<string, unknown>>('SELECT * FROM users WHERE id = ?', [userId]);
-    res.status(201).json({ user: mapUserRow(created!) });
+    res.status(201).json({ user: mapUserRow(created!), recoveryCodes });
   });
 
   router.post('/login', authRateLimit, async (req, res) => {
@@ -403,6 +431,119 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
       userId,
     ]);
     res.json({ user: mapUserRow(updated!) });
+  });
+
+  router.post('/recovery-codes/regenerate', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const userId = req.user!.id;
+    const currentPassword = String(req.body?.currentPassword || '');
+    const row = await db.get<{ password_hash: string }>(
+      `SELECT password_hash FROM users WHERE id = ?`,
+      [userId]
+    );
+    if (!row || !(await verifyPassword(currentPassword, row.password_hash))) {
+      res.status(401).json({ error: 'Невірний поточний пароль.' });
+      return;
+    }
+    const recoveryCodes = await generateRecoveryCodesForUser(db, userId);
+    res.json({ recoveryCodes });
+  });
+
+  router.post('/reset-password', authRateLimit, async (req, res) => {
+    const db = await getDbFn();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const recoveryCode = normalizeRecoveryCode(String(req.body?.recoveryCode || ''));
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!EMAIL_REGEX.test(email) || recoveryCode.length < 8) {
+      res.status(400).json({ error: 'Введіть коректну пошту та резервний код.' });
+      return;
+    }
+    if (newPassword.length < 8 || newPassword.length > MAX_PASSWORD_LEN) {
+      res.status(400).json({ error: 'Новий пароль повинен містити від 8 до 256 символів.' });
+      return;
+    }
+
+    const userRow = await db.get<{ id: number }>(
+      `SELECT id FROM users WHERE lower(email) = ?`,
+      [email]
+    );
+    if (!userRow) {
+      res.status(401).json({ error: 'Невірна пошта або резервний код.' });
+      return;
+    }
+
+    const codeHash = sha256Hex(recoveryCode);
+    const codeRow = await db.get<{ id: number }>(
+      `SELECT id FROM user_recovery_codes
+       WHERE user_id = ? AND code_hash = ? AND used_at IS NULL
+       LIMIT 1`,
+      [userRow.id, codeHash]
+    );
+    if (!codeRow) {
+      res.status(401).json({ error: 'Невірний або вже використаний резервний код.' });
+      return;
+    }
+
+    const nextHash = await hashPassword(newPassword);
+    const now = new Date().toISOString();
+    await db.run(`UPDATE user_recovery_codes SET used_at = ? WHERE id = ?`, [now, codeRow.id]);
+    await db.run(
+      `UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`,
+      [nextHash, userRow.id]
+    );
+    await db.run(`DELETE FROM sessions WHERE user_id = ?`, [userRow.id]);
+
+    res.json({ ok: true });
+  });
+
+  router.put('/password', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const userId = req.user!.id;
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
+    if (newPassword.length < 8 || newPassword.length > MAX_PASSWORD_LEN) {
+      res.status(400).json({ error: 'Новий пароль повинен містити від 8 до 256 символів.' });
+      return;
+    }
+    const row = await db.get<{ password_hash: string }>(
+      `SELECT password_hash FROM users WHERE id = ?`,
+      [userId]
+    );
+    if (!row || !(await verifyPassword(currentPassword, row.password_hash))) {
+      res.status(401).json({ error: 'Невірний поточний пароль.' });
+      return;
+    }
+    const hash = await hashPassword(newPassword);
+    await db.run(`UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`, [
+      hash,
+      userId,
+    ]);
+    if (req.sessionIdHash) {
+      await db.run(`DELETE FROM sessions WHERE user_id = ? AND id != ?`, [
+        userId,
+        req.sessionIdHash,
+      ]);
+    }
+    res.json({ ok: true });
+  });
+
+  router.delete('/account', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const userId = req.user!.id;
+    const password = String(req.body?.password || '');
+    const row = await db.get<{ password_hash: string }>(
+      `SELECT password_hash FROM users WHERE id = ?`,
+      [userId]
+    );
+    if (!row || !(await verifyPassword(password, row.password_hash))) {
+      res.status(401).json({ error: 'Невірний пароль для підтвердження видалення.' });
+      return;
+    }
+    await db.run(`DELETE FROM users WHERE id = ?`, [userId]);
+    res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    res.clearCookie(ADMIN_UNLOCK_COOKIE_NAME, { path: '/api/admin' });
+    res.json({ ok: true });
   });
 
   return router;

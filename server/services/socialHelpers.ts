@@ -169,16 +169,32 @@ export async function getRelationship(
   return { iFollow, followsMe, isFriend: iFollow && followsMe };
 }
 
+export async function isBlockedEitherWay(
+  db: Db,
+  userA: number | null,
+  userB: number | null
+): Promise<boolean> {
+  if (!userA || !userB || userA === userB) return false;
+  const row = await db.get<{ 1: number }>(
+    `SELECT 1 FROM user_blocks
+     WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)
+     LIMIT 1`,
+    [userA, userB, userB, userA]
+  );
+  return Boolean(row);
+}
+
 export async function evaluateScopeAccess(
   db: Db,
   ownerId: number,
-  viewerId: number,
+  viewerId: number | null,
   mode: VisibilityMode,
   scope: AllowlistScope,
   isFriend: boolean
 ): Promise<boolean> {
-  if (ownerId === viewerId) return true;
+  if (viewerId !== null && ownerId === viewerId) return true;
   if (mode === 'everyone') return true;
+  if (viewerId === null) return false;
   if (mode === 'nobody') return false;
   if (!isFriend) return false;
   if (mode === 'friends') return true;
@@ -193,22 +209,24 @@ export async function evaluateScopeAccess(
 export async function canViewerSeeOwnerRatings(
   db: Db,
   ownerId: number,
-  viewerId: number
+  viewerId: number | null
 ): Promise<boolean> {
-  if (ownerId === viewerId) return true;
+  if (viewerId !== null && ownerId === viewerId) return true;
+  if (viewerId !== null && (await isBlockedEitherWay(db, ownerId, viewerId))) return false;
   const ownerRow = await db.get<{ ratings_visibility: string }>(
     `SELECT ratings_visibility FROM users WHERE id = ?`,
     [ownerId]
   );
   if (!ownerRow) return false;
   const mode = parseVisibility(ownerRow.ratings_visibility, 'everyone');
+  if (viewerId === null) return mode === 'everyone';
   const rel = await getRelationship(db, viewerId, ownerId);
   return evaluateScopeAccess(db, ownerId, viewerId, mode, 'ratings', rel.isFriend);
 }
 
 export function buildReactionSummaries(
   rows: { emoji: string; user_id: number }[],
-  viewerId: number
+  viewerId: number | null
 ): ReactionSummaryDTO[] {
   const counts = new Map<ReactionKey, number>();
   let myEmoji: ReactionKey | null = null;
@@ -216,7 +234,7 @@ export function buildReactionSummaries(
     if (!VALID_REACTION_SET.has(r.emoji)) continue;
     const key = r.emoji as ReactionKey;
     counts.set(key, (counts.get(key) || 0) + 1);
-    if (Number(r.user_id) === viewerId) {
+    if (viewerId !== null && Number(r.user_id) === viewerId) {
       myEmoji = key;
     }
   }

@@ -12,7 +12,9 @@ import {
   Loader2,
   Play,
   Radio,
+  Swords,
   Trophy,
+  Wand2,
 } from 'lucide-react';
 import { api } from '../api';
 import { useArtist } from '../context/ArtistContext';
@@ -20,7 +22,9 @@ import { usePlayer } from '../context/PlayerContext';
 import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS, RELEASE_TYPE_I18N } from '../i18n/translations';
 import { CATEGORY_META, type ReleaseDetail } from '../types';
+import { AlbumRatingWizardModal } from '../components/AlbumRatingWizardModal';
 import { RatingControl } from '../components/RatingControl';
+import { TrackDuelModal } from '../components/TrackDuelModal';
 import {
   SongRow,
   getSavedSongDensity,
@@ -41,6 +45,8 @@ export function ReleaseDetailPage() {
   const [showAlbumPlayer, setShowAlbumPlayer] = useState(false);
   const [bestTrackBusyId, setBestTrackBusyId] = useState<number | null>(null);
   const [hideBusy, setHideBusy] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [duelOpen, setDuelOpen] = useState(false);
   const [density, setDensity] = useState<SongDensity>(getSavedSongDensity);
 
   const loadRelease = useCallback(async () => {
@@ -114,7 +120,7 @@ export function ReleaseDetailPage() {
 
   const handleSongUpdated = (
     songId: number,
-    patch: { rating?: number | null; note?: string }
+    patch: { rating?: number | null; note?: string; criteria?: import('../types').RatingCriteria | null; tags?: import('../types').UserTag[] }
   ) => {
     setRelease((prev) => {
       if (!prev) return prev;
@@ -124,6 +130,8 @@ export function ReleaseDetailPage() {
               ...tr,
               ...(patch.rating !== undefined ? { rating: patch.rating } : {}),
               ...(patch.note !== undefined ? { note: patch.note } : {}),
+              ...(patch.criteria !== undefined ? { criteria: patch.criteria } : {}),
+              ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
             }
           : tr
       );
@@ -292,6 +300,26 @@ export function ReleaseDetailPage() {
                     <span>{lang === 'uk' ? 'Слухати альбом' : 'Play Album'}</span>
                   </button>
                 )}
+                {release.tracks.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setWizardOpen(true)}
+                    className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#e09f5a]/15 hover:bg-[#e09f5a]/25 border border-[#e09f5a]/40 text-xs sm:text-sm font-semibold text-[#e09f5a] inline-flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Wand2 className="w-4 h-4" />
+                    <span>{lang === 'uk' ? 'Оцінити покроково' : 'Rate step-by-step'}</span>
+                  </button>
+                )}
+                {release.tracks.length >= 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setDuelOpen(true)}
+                    className={`${btnSecondary} w-full sm:w-auto px-4 py-2 text-xs sm:text-sm cursor-pointer`}
+                  >
+                    <Swords className="w-4 h-4 text-[#e09f5a]" />
+                    <span>{lang === 'uk' ? 'Дуель треків' : 'Track Duel'}</span>
+                  </button>
+                )}
                 {release.spotify_url && (
                   <a
                     href={release.spotify_url}
@@ -382,7 +410,10 @@ export function ReleaseDetailPage() {
               <RatingControl
                 rating={release.rating}
                 note={release.note}
-                onSaveRating={(r) => api.saveReleaseRating(release.id, r)}
+                historyTarget={{ type: 'release', id: release.id }}
+                initialCriteria={release.criteria}
+                initialTags={release.tags}
+                onSaveRating={(r, opts) => api.saveReleaseRating(release.id, r, opts)}
                 onSaveNote={(n) => api.saveReleaseNote(release.id, n)}
                 onUpdated={(patch) => {
                   setRelease((prev) => {
@@ -395,6 +426,8 @@ export function ReleaseDetailPage() {
                       ...prev,
                       ...(patch.rating !== undefined ? { rating: patch.rating } : {}),
                       ...(patch.note !== undefined ? { note: patch.note } : {}),
+                      ...(patch.criteria !== undefined ? { criteria: patch.criteria } : {}),
+                      ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
                       tracks: syncTracks,
                       rated_track_count: syncTracks.filter((tr) => tr.rating !== null).length,
                       average_track_rating:
@@ -490,6 +523,29 @@ export function ReleaseDetailPage() {
           );
         })()}
       </section>
+
+      {wizardOpen && (
+        <AlbumRatingWizardModal
+          release={release}
+          onClose={() => setWizardOpen(false)}
+          onCompleted={() => {
+            void loadRelease();
+            void refreshArtists();
+          }}
+        />
+      )}
+
+      {duelOpen && (
+        <TrackDuelModal
+          title={release.title}
+          songs={release.tracks}
+          onClose={() => setDuelOpen(false)}
+          onApplied={() => {
+            void loadRelease();
+            void refreshArtists();
+          }}
+        />
+      )}
     </div>
   );
 }

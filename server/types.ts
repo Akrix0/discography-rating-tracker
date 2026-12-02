@@ -133,6 +133,14 @@ export interface LinkedReleaseSummary {
   disc_number: number;
 }
 
+export interface UserTagDTO {
+  id: number;
+  name: string;
+  color: string;
+}
+
+export type RatingCriteria = Record<string, number>;
+
 export interface SongDTO {
   id: number;
   artist_id: number;
@@ -168,6 +176,8 @@ export interface SongDTO {
   best_of_releases: BestReleaseBadge[];
   friend_ratings?: FriendSongRating[];
   is_standalone?: boolean;
+  criteria?: RatingCriteria | null;
+  tags?: UserTagDTO[];
 }
 
 export interface ReleaseDTO {
@@ -199,6 +209,8 @@ export interface ReleaseDTO {
   best_song_id: number | null;
   best_song_title: string | null;
   is_hidden?: boolean;
+  criteria?: RatingCriteria | null;
+  tags?: UserTagDTO[];
 }
 
 export interface ReleaseTrackDTO extends SongDTO {

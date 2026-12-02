@@ -1,13 +1,14 @@
 import express from 'express';
 import type { Db } from '../db.ts';
 import { requireAuth } from './auth.ts';
-import { decryptText, slugifyNickname } from '../services/security.ts';
+import { createRateLimiter, decryptText, slugifyNickname } from '../services/security.ts';
 import {
   buildReactionSummaries,
   canViewerSeeOwnerRatings,
   createAndPushNotification,
   evaluateScopeAccess,
   getRelationship,
+  isBlockedEitherWay,
   parseVisibility,
   pushSseEvent,
   registerSseClient,
@@ -324,6 +325,10 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
       res.status(400).json({ error: 'Неможливо підписатися на себе.' });
       return;
     }
+    if (await isBlockedEitherWay(db, userId, targetId)) {
+      res.status(403).json({ error: 'Підписка недоступна через блокування.' });
+      return;
+    }
 
     const nowIso = new Date().toISOString();
     const ins = await db.run(
@@ -468,17 +473,24 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
     });
   });
 
-  router.get('/users/:idOrSlug', requireAuth, async (req, res) => {
+  router.get('/users/:idOrSlug', async (req, res) => {
     const db = await getDbFn();
-    const viewerId = req.user!.id;
+    const viewerId = req.user ? req.user.id : null;
     const ownerRow = await resolveTargetUser(db, req.params.idOrSlug);
     if (!ownerRow) {
       res.status(404).json({ error: 'Користувача не знайдено.' });
       return;
     }
     const targetId = Number(ownerRow.id);
+    if (viewerId !== null && (await isBlockedEitherWay(db, viewerId, targetId))) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
 
-    const relationship = await getRelationship(db, viewerId, targetId);
+    const relationship =
+      viewerId !== null
+        ? await getRelationship(db, viewerId, targetId)
+        : { iFollow: false, followsMe: false, isFriend: false };
     const ratingsMode = parseVisibility(ownerRow.ratings_visibility, 'everyone');
     const notesMode = parseVisibility(ownerRow.notes_visibility, 'nobody');
     const connectionsMode = parseVisibility(ownerRow.connections_visibility, 'everyone');
@@ -523,7 +535,7 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
                OR EXISTS(SELECT 1 FROM user_follows ft WHERE ft.follower_id = u.id AND ft.following_id = ?)
              )
            ORDER BY lower(u.display_name) ASC`,
-          [targetId, targetId, viewerId, viewerId, targetId, targetId, targetId]
+          [targetId, targetId, viewerId ?? 0, viewerId ?? 0, targetId, targetId, targetId]
         )
       : Promise.resolve([] as Record<string, unknown>[]);
 
@@ -858,7 +870,7 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
     ownerId: number,
     targetType: 'song' | 'release',
     targetId: number,
-    viewerId: number
+    viewerId: number | null
   ) {
     const rows = await db.all<Record<string, unknown>>(
       `SELECT
@@ -926,9 +938,9 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
     });
   }
 
-  router.get('/ratings/:ownerId/:targetType/:targetId/interactions', requireAuth, async (req, res) => {
+  router.get('/ratings/:ownerId/:targetType/:targetId/interactions', async (req, res) => {
     const db = await getDbFn();
-    const viewerId = req.user!.id;
+    const viewerId = req.user ? req.user.id : null;
     const ownerId = Number(req.params.ownerId);
     const targetType = req.params.targetType === 'release' ? 'release' : req.params.targetType === 'song' ? 'song' : null;
     const targetId = Number(req.params.targetId);
@@ -1260,6 +1272,129 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
       [commentId]
     );
     res.json({ ok: true, reactions: buildReactionSummaries(rows, viewerId) });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage 6: User Blocks & Content Moderation Reports
+  // ---------------------------------------------------------------------------
+  const reportLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 15,
+    message: 'Забагато скарг за короткий час. Спробуйте пізніше.',
+  });
+
+  router.get('/blocks', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const rows = await db.all<Record<string, unknown>>(
+      `SELECT u.id, u.slug, u.display_name, u.avatar_url, ub.created_at
+       FROM user_blocks ub
+       JOIN users u ON u.id = ub.blocked_id
+       WHERE ub.blocker_id = ?
+       ORDER BY ub.created_at DESC`,
+      [req.user!.id]
+    );
+    res.json({
+      blocks: rows.map((r) => ({
+        id: Number(r.id),
+        slug: r.slug ? String(r.slug) : String(r.id),
+        displayName: String(r.display_name || ''),
+        avatarUrl: r.avatar_url ? String(r.avatar_url) : null,
+        createdAt: String(r.created_at),
+      })),
+    });
+  });
+
+  router.post('/block/:idOrSlug', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user!.id;
+    const targetRow = await resolveTargetUser(db, req.params.idOrSlug);
+    if (!targetRow) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+    const targetId = Number(targetRow.id);
+    if (targetId === viewerId) {
+      res.status(400).json({ error: 'Неможливо заблокувати себе.' });
+      return;
+    }
+
+    await db.run(
+      `INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)`,
+      [viewerId, targetId, new Date().toISOString()]
+    );
+    await db.run(
+      `DELETE FROM user_follows
+       WHERE (follower_id = ? AND following_id = ?) OR (follower_id = ? AND following_id = ?)`,
+      [viewerId, targetId, targetId, viewerId]
+    );
+    res.json({ ok: true, blockedUserId: targetId });
+  });
+
+  router.delete('/block/:idOrSlug', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user!.id;
+    const targetRow = await resolveTargetUser(db, req.params.idOrSlug);
+    if (!targetRow) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+    await db.run(`DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?`, [
+      viewerId,
+      Number(targetRow.id),
+    ]);
+    res.json({ ok: true });
+  });
+
+  router.post('/reports', requireAuth, reportLimiter, async (req, res) => {
+    const db = await getDbFn();
+    const reporterId = req.user!.id;
+    const targetUserId = Number(req.body?.targetUserId);
+    const targetType =
+      req.body?.targetType === 'comment'
+        ? 'comment'
+        : req.body?.targetType === 'message'
+          ? 'message'
+          : req.body?.targetType === 'user'
+            ? 'user'
+            : null;
+    const targetId =
+      req.body?.targetId !== undefined && req.body?.targetId !== null
+        ? Number(req.body.targetId)
+        : null;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0 || !targetType) {
+      res.status(400).json({ error: 'Некоректні параметри скарги.' });
+      return;
+    }
+    if (targetUserId === reporterId) {
+      res.status(400).json({ error: 'Неможливо поскаржитись на себе.' });
+      return;
+    }
+    if (reason.length < 3 || reason.length > 500) {
+      res.status(400).json({ error: 'Причина повинна містити від 3 до 500 символів.' });
+      return;
+    }
+
+    const targetExists = await db.get<{ id: number }>(`SELECT id FROM users WHERE id = ?`, [targetUserId]);
+    if (!targetExists) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+
+    const ins = await db.run(
+      `INSERT INTO content_reports (reporter_id, target_user_id, target_type, target_id, reason, status, created_at)
+       VALUES (?, ?, ?, ?, ?, 'open', ?)`,
+      [
+        reporterId,
+        targetUserId,
+        targetType,
+        targetId && Number.isInteger(targetId) && targetId > 0 ? targetId : null,
+        reason,
+        new Date().toISOString(),
+      ]
+    );
+    res.status(201).json({ ok: true, reportId: ins.lastInsertRowid });
   });
 
   return router;

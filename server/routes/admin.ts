@@ -691,5 +691,57 @@ export function createAdminRouter(getDbFn: () => Promise<Db>) {
     });
   });
 
+  router.get('/reports', requireAdminUnlocked(getDbFn), async (_req, res) => {
+    const db = await getDbFn();
+    const rows = await db.all<Record<string, unknown>>(
+      `SELECT
+        cr.*,
+        rep.slug AS reporter_slug, rep.display_name AS reporter_name,
+        tgt.slug AS target_slug, tgt.display_name AS target_name
+       FROM content_reports cr
+       JOIN users rep ON rep.id = cr.reporter_id
+       JOIN users tgt ON tgt.id = cr.target_user_id
+       ORDER BY CASE cr.status WHEN 'open' THEN 0 ELSE 1 END ASC, cr.created_at DESC
+       LIMIT 100`
+    );
+    res.json({
+      reports: rows.map((r) => ({
+        id: Number(r.id),
+        reporterId: Number(r.reporter_id),
+        reporterSlug: String(r.reporter_slug || r.reporter_id),
+        reporterName: String(r.reporter_name || ''),
+        targetUserId: Number(r.target_user_id),
+        targetUserSlug: String(r.target_slug || r.target_user_id),
+        targetUserName: String(r.target_name || ''),
+        targetType: String(r.target_type) as 'user' | 'comment' | 'message',
+        targetId: r.target_id !== null && r.target_id !== undefined ? Number(r.target_id) : null,
+        reason: String(r.reason || ''),
+        status: String(r.status || 'open') as 'open' | 'resolved' | 'dismissed',
+        createdAt: String(r.created_at),
+        resolvedAt: r.resolved_at ? String(r.resolved_at) : null,
+      })),
+    });
+  });
+
+  router.put('/reports/:id', requireAdminUnlocked(getDbFn), async (req, res) => {
+    const reportId = Number(req.params.id);
+    const status =
+      req.body?.status === 'resolved'
+        ? 'resolved'
+        : req.body?.status === 'dismissed'
+          ? 'dismissed'
+          : null;
+    if (!Number.isInteger(reportId) || reportId <= 0 || !status) {
+      res.status(400).json({ error: 'Некоректний статус скарги.' });
+      return;
+    }
+    const db = await getDbFn();
+    await db.run(
+      `UPDATE content_reports SET status = ?, resolved_at = ? WHERE id = ?`,
+      [status, new Date().toISOString(), reportId]
+    );
+    res.json({ ok: true, id: reportId, status });
+  });
+
   return router;
 }

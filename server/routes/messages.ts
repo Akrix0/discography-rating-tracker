@@ -8,6 +8,7 @@ import {
   createAndPushNotification,
   evaluateScopeAccess,
   getRelationship,
+  isBlockedEitherWay,
   parseVisibility,
   VALID_REACTION_SET,
   type ReactionKey,
@@ -137,8 +138,13 @@ export function createMessagesRouter(getDbFn: () => Promise<Db>) {
        JOIN user_follows f1 ON f1.follower_id = ? AND f1.following_id = u.id
        JOIN user_follows f2 ON f2.follower_id = u.id AND f2.following_id = ?
        WHERE u.id != ?
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks ub
+           WHERE (ub.blocker_id = ? AND ub.blocked_id = u.id)
+              OR (ub.blocker_id = u.id AND ub.blocked_id = ?)
+         )
        ORDER BY lower(u.display_name) ASC`,
-      [userId, userId, userId, userId, userId, userId]
+      [userId, userId, userId, userId, userId, userId, userId, userId]
     );
 
     const lastIds = friendRows
@@ -206,6 +212,11 @@ export function createMessagesRouter(getDbFn: () => Promise<Db>) {
       return;
     }
 
+    if (await isBlockedEitherWay(db, userId, peerId)) {
+      res.status(403).json({ error: 'Листування заблоковане.' });
+      return;
+    }
+
     const rel = await getRelationship(db, userId, peerId);
     if (!rel.isFriend) {
       res.status(403).json({ error: 'Листування доступне лише між взаємними друзями.' });
@@ -243,6 +254,11 @@ export function createMessagesRouter(getDbFn: () => Promise<Db>) {
     const peerId = Number(req.params.peerId);
     if (!Number.isInteger(peerId) || peerId <= 0 || peerId === userId) {
       res.status(400).json({ error: 'Некоректний співрозмовник.' });
+      return;
+    }
+
+    if (await isBlockedEitherWay(db, userId, peerId)) {
+      res.status(403).json({ error: 'Листування заблоковане.' });
       return;
     }
 

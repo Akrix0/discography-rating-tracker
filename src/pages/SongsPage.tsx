@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, Layers, List, Loader2, Music2 } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Layers, List, Loader2, Music2, Swords } from 'lucide-react';
 import { api } from '../api';
+import { TrackDuelModal } from '../components/TrackDuelModal';
 import { useArtist } from '../context/ArtistContext';
 import { usePreferences } from '../context/PreferencesContext';
 import {
@@ -60,6 +61,7 @@ export function SongsPage() {
   const [embedMode, setEmbedModeState] = useState<EmbedLoadMode>(getEmbedLoadMode);
   const [dragSongId, setDragSongId] = useState<number | null>(null);
   const [dragOverSongId, setDragOverSongId] = useState<number | null>(null);
+  const [duelOpen, setDuelOpen] = useState(false);
 
   const [filters, setFilters] = useState<FilterState>(() => {
     const catParam = searchParams.get('category');
@@ -150,7 +152,7 @@ export function SongsPage() {
 
   const handleSongUpdated = (
     songId: number,
-    patch: { rating?: number | null; note?: string }
+    patch: { rating?: number | null; note?: string; criteria?: import('../types').RatingCriteria | null; tags?: import('../types').UserTag[] }
   ) => {
     setSongs((prev) =>
       prev.map((s) =>
@@ -159,6 +161,8 @@ export function SongsPage() {
               ...s,
               ...(patch.rating !== undefined ? { rating: patch.rating } : {}),
               ...(patch.note !== undefined ? { note: patch.note } : {}),
+              ...(patch.criteria !== undefined ? { criteria: patch.criteria } : {}),
+              ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
             }
           : s
       )
@@ -197,6 +201,17 @@ export function SongsPage() {
             <Music2 className="w-3.5 h-3.5 shrink-0" />
             <span>{t.onboardingQuickRateCta}</span>
           </button>
+
+          {songs.length >= 4 && (
+            <button
+              type="button"
+              onClick={() => setDuelOpen(true)}
+              className="h-8 px-2.5 rounded-lg bg-[#d95d4e]/15 hover:bg-[#d95d4e]/25 border border-[#d95d4e]/40 text-[#f3efe6] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Swords className="w-3.5 h-3.5 shrink-0 text-[#e09f5a]" />
+              <span>{lang === 'uk' ? 'Дуель треків' : 'Track Duel'}</span>
+            </button>
+          )}
 
           {!selectedArtist && (
             <button
@@ -571,6 +586,18 @@ export function SongsPage() {
             </button>
           </div>
         </div>
+      )}
+
+      {duelOpen && songs.length >= 4 && (
+        <TrackDuelModal
+          title={selectedArtist ? selectedArtist.name : lang === 'uk' ? 'Усі пісні' : 'All Songs'}
+          songs={songs.slice(0, 25)}
+          onClose={() => setDuelOpen(false)}
+          onApplied={() => {
+            void fetchSongs(filters, selectedArtistId, standaloneOnly);
+            void refreshArtists();
+          }}
+        />
       )}
     </div>
   );

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  Ban,
   Check,
   CheckCheck,
   Disc3,
   ExternalLink,
+  Flag,
   Loader2,
   MessageSquare,
   Music2,
@@ -446,9 +448,44 @@ export function MessagesPage() {
                     </div>
                   </div>
                 </div>
-                <span className="font-mono-num text-xs text-[#6b7280] hidden sm:inline">
-                  @{activeConversation.peer.slug}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono-num text-xs text-[#6b7280] hidden sm:inline">
+                    @{activeConversation.peer.slug}
+                  </span>
+                  <button
+                    type="button"
+                    title={lang === 'uk' ? 'Поскаржитись на діалог' : 'Report user'}
+                    onClick={async () => {
+                      const reason = window.prompt(
+                        lang === 'uk' ? 'Причина скарги (мін. 3 символи):' : 'Report reason (min 3 chars):'
+                      );
+                      if (!reason || reason.trim().length < 3) return;
+                      await api.createReport({
+                        targetUserId: activeConversation.peer.id,
+                        targetType: 'message',
+                        reason: reason.trim(),
+                      });
+                    }}
+                    className="p-1.5 rounded-lg text-[#9ca3af] hover:text-[#e09f5a] hover:bg-white/10 cursor-pointer"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title={lang === 'uk' ? 'Заблокувати користувача' : 'Block user'}
+                    onClick={async () => {
+                      await api.blockUser(activeConversation.peer.slug || activeConversation.peer.id);
+                      setConversations((prev) =>
+                        prev.filter((c) => c.peer.id !== activeConversation.peer.id)
+                      );
+                      setActivePeerId(null);
+                      setSearchParams({}, { replace: true });
+                    }}
+                    className="p-1.5 rounded-lg text-[#9ca3af] hover:text-[#f87171] hover:bg-white/10 cursor-pointer"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               {/* Messages Feed */}

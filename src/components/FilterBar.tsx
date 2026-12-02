@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { Search, RotateCcw, SlidersHorizontal, EyeOff } from 'lucide-react';
+import { api } from '../api';
 import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS, RELEASE_TYPE_I18N } from '../i18n/translations';
 import {
@@ -8,6 +10,7 @@ import {
   type FilterMetaResponse,
   type FilterState,
   type ReleaseType,
+  type UserTag,
 } from '../types';
 import { Tooltip } from './Tooltip';
 import { btnSecondary } from './ui/buttonStyles';
@@ -30,6 +33,7 @@ export const DEFAULT_FILTERS: FilterState = {
   maxRating: 100,
   year: '',
   hideSecondary: false,
+  tagId: null,
   sortBy: 'release_date',
   sortDir: 'desc',
 };
@@ -43,6 +47,14 @@ export function FilterBar({
   mode,
 }: FilterBarProps) {
   const { lang, t } = usePreferences();
+  const [userTags, setUserTags] = useState<UserTag[]>([]);
+
+  useEffect(() => {
+    api
+      .getTags()
+      .then((res) => setUserTags(res.tags))
+      .catch(() => {});
+  }, []);
 
   const toggleCategory = (cat: Category) => {
     const exists = filters.categories.includes(cat);
@@ -60,6 +72,7 @@ export function FilterBar({
     filters.minRating > 0 ||
     filters.maxRating < 100 ||
     filters.year !== '' ||
+    Boolean(filters.tagId) ||
     filters.hideSecondary;
 
   const countsMap =
@@ -218,6 +231,27 @@ export function FilterBar({
               </option>
             ))}
           </select>
+
+          {userTags.length > 0 && (
+            <select
+              aria-label="Filter by tag"
+              value={filters.tagId ? String(filters.tagId) : ''}
+              onChange={(e) =>
+                onChange({
+                  ...filters,
+                  tagId: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+              className="h-8 px-2.5 rounded-lg bg-[#0b0c10] border border-white/10 text-xs text-[#f3efe6] focus:outline-none focus:border-[#e09f5a] w-full sm:w-auto sm:max-w-[180px]"
+            >
+              <option value="">{lang === 'uk' ? 'Усі теги' : 'All tags'}</option>
+              {userTags.map((ut) => (
+                <option key={ut.id} value={String(ut.id)}>
+                  #{ut.name}
+                </option>
+              ))}
+            </select>
+          )}
 
           <div className="w-full sm:w-auto flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs text-[#9ca3af]">
