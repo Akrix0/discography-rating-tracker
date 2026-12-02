@@ -1167,8 +1167,24 @@ app.put('/api/songs/:id/rating', requireAuth, async (req, res) => {
   }
 
   const now = new Date().toISOString();
+  const singleTrackReleases = await db.all<{ release_id: number }>(
+    `SELECT rs.release_id
+     FROM release_songs rs
+     JOIN releases r ON r.id = rs.release_id
+     WHERE rs.song_id = ?
+       AND (r.release_type = 'single' OR r.category = 'Singles')
+       AND (SELECT COUNT(DISTINCT rs2.song_id) FROM release_songs rs2 WHERE rs2.release_id = rs.release_id) = 1`,
+    [songId]
+  );
+
   if (parsed === null) {
     await db.run('DELETE FROM song_ratings WHERE user_id = ? AND song_id = ?', [userId, songId]);
+    for (const sr of singleTrackReleases) {
+      await db.run('DELETE FROM release_ratings WHERE user_id = ? AND release_id = ?', [
+        userId,
+        Number(sr.release_id),
+      ]);
+    }
     res.json({ songId, rating: null, ratedAt: null, updatedAt: now });
     return;
   }
@@ -1183,6 +1199,17 @@ app.put('/api/songs/:id/rating', requireAuth, async (req, res) => {
        updated_at = excluded.updated_at`,
     [userId, songId, parsed, now, now]
   );
+  for (const sr of singleTrackReleases) {
+    await db.run(
+      `INSERT INTO release_ratings (user_id, release_id, rating, rated_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, release_id) DO UPDATE SET
+         rating = excluded.rating,
+         rated_at = excluded.rated_at,
+         updated_at = excluded.updated_at`,
+      [userId, Number(sr.release_id), parsed, now, now]
+    );
+  }
   res.json({ songId, rating: parsed, ratedAt: now, updatedAt: now });
 });
 
@@ -1609,6 +1636,15 @@ app.put('/api/releases/:id/best-track', requireAuth, async (req, res) => {
     return;
   }
 
+  const trackCountRow = await db.get<{ cnt: number }>(
+    `SELECT COUNT(DISTINCT song_id) AS cnt FROM release_songs WHERE release_id = ?`,
+    [releaseId]
+  );
+  if (Number(trackCountRow?.cnt || 0) <= 1) {
+    res.status(400).json({ error: 'Найкращий трек недоступний для релізів з 1 композицією.' });
+    return;
+  }
+
   const songId = Number(rawSongId);
   if (!Number.isInteger(songId) || songId <= 0) {
     res.status(400).json({ error: 'Некоректний ідентифікатор композиції.' });
@@ -1666,8 +1702,8 @@ app.put('/api/releases/:id/rating', requireAuth, async (req, res) => {
     return;
   }
 
-  const exists = await db.get(
-    `SELECT r.id FROM releases r
+  const exists = await db.get<{ id: number; release_type: string; category: string }>(
+    `SELECT r.id, r.release_type, r.category FROM releases r
      JOIN user_artists ua ON ua.artist_id = r.artist_id AND ua.user_id = ?
      WHERE r.id = ?`,
     [userId, releaseId]
@@ -1677,12 +1713,29 @@ app.put('/api/releases/:id/rating', requireAuth, async (req, res) => {
     return;
   }
 
+  let singleSongId: number | null = null;
+  if (exists.release_type === 'single' || exists.category === 'Singles') {
+    const relTracks = await db.all<{ song_id: number }>(
+      `SELECT DISTINCT song_id FROM release_songs WHERE release_id = ? LIMIT 2`,
+      [releaseId]
+    );
+    if (relTracks.length === 1) {
+      singleSongId = Number(relTracks[0].song_id);
+    }
+  }
+
   const now = new Date().toISOString();
   if (parsed === null) {
     await db.run('DELETE FROM release_ratings WHERE user_id = ? AND release_id = ?', [
       userId,
       releaseId,
     ]);
+    if (singleSongId !== null) {
+      await db.run('DELETE FROM song_ratings WHERE user_id = ? AND song_id = ?', [
+        userId,
+        singleSongId,
+      ]);
+    }
     res.json({ releaseId, rating: null, ratedAt: null, updatedAt: now });
     return;
   }
@@ -1696,6 +1749,18 @@ app.put('/api/releases/:id/rating', requireAuth, async (req, res) => {
        updated_at = excluded.updated_at`,
     [userId, releaseId, parsed, now, now]
   );
+  if (singleSongId !== null) {
+    await db.run(
+      `INSERT INTO song_ratings (user_id, song_id, rating, rank_order, rated_at, updated_at)
+       VALUES (?, ?, ?, NULL, ?, ?)
+       ON CONFLICT(user_id, song_id) DO UPDATE SET
+         rank_order = CASE WHEN song_ratings.rating = excluded.rating THEN song_ratings.rank_order ELSE NULL END,
+         rating = excluded.rating,
+         rated_at = excluded.rated_at,
+         updated_at = excluded.updated_at`,
+      [userId, singleSongId, parsed, now, now]
+    );
+  }
   res.json({ releaseId, rating: parsed, ratedAt: now, updatedAt: now });
 });
 

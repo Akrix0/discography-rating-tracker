@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   ChevronDown,
   ChevronUp,
+  ChevronsUp,
   Clock,
   Disc3,
   GripVertical,
@@ -59,6 +60,7 @@ interface SongRowProps {
   canMoveDown?: boolean;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
+  onMoveToTop?: () => void;
   isDragging?: boolean;
   isDragOver?: boolean;
   onDragStartRow?: (e: React.DragEvent) => void;
@@ -81,6 +83,7 @@ export function SongRow({
   canMoveDown = false,
   onMoveUp,
   onMoveDown,
+  onMoveToTop,
   isDragging = false,
   isDragOver = false,
   onDragStartRow,
@@ -200,6 +203,17 @@ export function SongRow({
                   <ChevronDown className="w-3 h-3" />
                 </button>
               </div>
+              {onMoveToTop && canMoveUp && (
+                <button
+                  type="button"
+                  onClick={onMoveToTop}
+                  title={lang === 'uk' ? 'На початок групи' : 'Move to top of score group'}
+                  aria-label={lang === 'uk' ? 'На початок групи' : 'Move to top of score group'}
+                  className="w-4 h-5 flex items-center justify-center text-[#9ca3af] hover:text-[#e09f5a] cursor-pointer"
+                >
+                  <ChevronsUp className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           )}
 

@@ -10,11 +10,13 @@ import {
   Info,
   ListMusic,
   Loader2,
+  Play,
   Radio,
   Trophy,
 } from 'lucide-react';
 import { api } from '../api';
 import { useArtist } from '../context/ArtistContext';
+import { usePlayer } from '../context/PlayerContext';
 import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS, RELEASE_TYPE_I18N } from '../i18n/translations';
 import { CATEGORY_META, type ReleaseDetail } from '../types';
@@ -31,6 +33,7 @@ import { btnSecondary } from '../components/ui/buttonStyles';
 export function ReleaseDetailPage() {
   const { idOrSlug } = useParams();
   const { refreshArtists, setSelectedArtistId } = useArtist();
+  const { playQueue } = usePlayer();
   const { t, lang, theme } = usePreferences();
   const [release, setRelease] = useState<ReleaseDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -104,6 +107,10 @@ export function ReleaseDetailPage() {
   }
   discGroups.sort((a, b) => a.discNumber - b.discNumber);
   const isMultiDisc = discGroups.length > 1;
+  const isSingleTrackRelease = release.tracks.length <= 1;
+  const isSingleTrackSingle =
+    release.tracks.length === 1 &&
+    (release.release_type === 'single' || release.category === 'Singles');
 
   const handleSongUpdated = (
     songId: number,
@@ -125,8 +132,13 @@ export function ReleaseDetailPage() {
         rated.length > 0
           ? Math.round((rated.reduce((sum, tr) => sum + (tr.rating || 0), 0) / rated.length) * 10) / 10
           : null;
+      const syncSingle =
+        prev.tracks.length === 1 &&
+        (prev.release_type === 'single' || prev.category === 'Singles') &&
+        patch.rating !== undefined;
       return {
         ...prev,
+        ...(syncSingle ? { rating: patch.rating } : {}),
         tracks,
         rated_track_count: rated.length,
         average_track_rating: avg,
@@ -252,7 +264,7 @@ export function ReleaseDetailPage() {
                     {t.avgTrackScore} <strong className="text-[#f3efe6]">{release.average_track_rating}</strong>
                   </span>
                 )}
-                {release.best_song_title && (
+                {!isSingleTrackRelease && release.best_song_title && (
                   <span className="text-xs px-2.5 py-1 rounded-lg bg-[#e09f5a]/15 border border-[#e09f5a]/35 text-[#f3c969] inline-flex items-center gap-1.5 font-semibold max-w-full">
                     <Trophy className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">
@@ -270,6 +282,16 @@ export function ReleaseDetailPage() {
               )}
 
               <div className="pt-1 flex flex-wrap items-center gap-2.5 sm:gap-3">
+                {release.tracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void playQueue(release.tracks, 0)}
+                    className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors shadow-lg shadow-[#d95d4e]/25 cursor-pointer"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>{lang === 'uk' ? 'Слухати альбом' : 'Play Album'}</span>
+                  </button>
+                )}
                 {release.spotify_url && (
                   <a
                     href={release.spotify_url}
@@ -348,7 +370,13 @@ export function ReleaseDetailPage() {
             <div className="rounded-2xl bg-[#0b0c10]/70 border border-white/[0.08] p-4 sm:p-5 space-y-3">
               <div>
                 <h2 className="text-sm font-bold text-[#f3efe6]">{t.subjectiveReleaseRating}</h2>
-                <p className="text-[11px] text-[#9ca3af]">{t.subjectiveReleaseRatingSub}</p>
+                <p className="text-[11px] text-[#9ca3af]">
+                  {isSingleTrackSingle
+                    ? lang === 'uk'
+                      ? 'Оцінка синглу синхронізована з його єдиним треком.'
+                      : 'Single rating is automatically synced with its track.'
+                    : t.subjectiveReleaseRatingSub}
+                </p>
               </div>
 
               <RatingControl
@@ -357,15 +385,24 @@ export function ReleaseDetailPage() {
                 onSaveRating={(r) => api.saveReleaseRating(release.id, r)}
                 onSaveNote={(n) => api.saveReleaseNote(release.id, n)}
                 onUpdated={(patch) => {
-                  setRelease((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          ...(patch.rating !== undefined ? { rating: patch.rating } : {}),
-                          ...(patch.note !== undefined ? { note: patch.note } : {}),
-                        }
-                      : prev
-                  );
+                  setRelease((prev) => {
+                    if (!prev) return prev;
+                    const syncTracks =
+                      isSingleTrackSingle && patch.rating !== undefined
+                        ? prev.tracks.map((tr) => ({ ...tr, rating: patch.rating! }))
+                        : prev.tracks;
+                    return {
+                      ...prev,
+                      ...(patch.rating !== undefined ? { rating: patch.rating } : {}),
+                      ...(patch.note !== undefined ? { note: patch.note } : {}),
+                      tracks: syncTracks,
+                      rated_track_count: syncTracks.filter((tr) => tr.rating !== null).length,
+                      average_track_rating:
+                        isSingleTrackSingle && patch.rating !== undefined
+                          ? patch.rating
+                          : prev.average_track_rating,
+                    };
+                  });
                   void refreshArtists();
                 }}
                 notePlaceholder={t.releaseNotePlaceholder}
@@ -421,9 +458,11 @@ export function ReleaseDetailPage() {
               trackNumber={track.track_number}
               density={density}
               currentReleaseId={release.id}
-              isBestTrackOnCurrentRelease={release.best_song_id === track.id}
+              isBestTrackOnCurrentRelease={!isSingleTrackRelease && release.best_song_id === track.id}
               bestTrackBusy={bestTrackBusyId === track.id}
-              onToggleBestTrack={() => void handleToggleBestTrack(track.id)}
+              onToggleBestTrack={
+                isSingleTrackRelease ? undefined : () => void handleToggleBestTrack(track.id)
+              }
               onSongUpdated={handleSongUpdated}
             />
           );

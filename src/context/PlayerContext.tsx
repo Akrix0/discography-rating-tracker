@@ -139,10 +139,20 @@ interface PlayerContextValue {
   spotifyStatus: SpotifyOAuthStatus | null;
   spotifyPremiumReady: boolean;
   manualEditSong: Song | null;
+  queue: Song[];
+  queueIndex: number;
+  hasNext: boolean;
+  hasPrev: boolean;
   openManualYoutubeEditor: (song: Song) => void;
   closeManualYoutubeEditor: () => void;
   getEffectiveYoutubeId: (song: Song) => string | null;
   playSong: (song: Song) => Promise<void>;
+  playQueue: (songs: Song[], startIndex?: number) => Promise<void>;
+  playNext: () => Promise<void>;
+  playPrev: () => Promise<void>;
+  addToQueue: (song: Song) => void;
+  removeFromQueue: (index: number) => void;
+  clearQueue: () => void;
   togglePlayPause: () => Promise<void>;
   seekTo: (seconds: number) => Promise<void>;
   setVolume: (vol: number) => void;
@@ -169,6 +179,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [manualEditSong, setManualEditSong] = useState<Song | null>(null);
   const [spotifyStatus, setSpotifyStatus] = useState<SpotifyOAuthStatus | null>(null);
   const [spotifyDeviceId, setSpotifyDeviceId] = useState<string | null>(null);
+  const [queue, setQueue] = useState<Song[]>([]);
+  const [queueIndex, setQueueIndex] = useState<number>(-1);
 
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const ytReadyPromiseRef = useRef<Promise<void> | null>(null);
@@ -176,6 +188,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const spotifyPlayerRef = useRef<SpotifyWebPlayerInstance | null>(null);
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
+  const progressSyncRef = useRef<{ positionSec: number; syncedAtMs: number }>({
+    positionSec: 0,
+    syncedAtMs: Date.now(),
+  });
+  const prevSpotifyStateRef = useRef<{ paused: boolean; position: number } | null>(null);
+  const queueRef = useRef<Song[]>(queue);
+  queueRef.current = queue;
+  const queueIndexRef = useRef<number>(queueIndex);
+  queueIndexRef.current = queueIndex;
+  const playNextRef = useRef<() => Promise<void>>(async () => {});
 
   const refreshSpotifyStatus = useCallback(async () => {
     if (!user) {
@@ -244,12 +268,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       player.addListener('ready', (payload) => {
         const data = payload as { device_id?: string };
         if (!cancelled && data?.device_id) {
-          const deviceId = data.device_id;
-          setSpotifyDeviceId(deviceId);
-          void api
-            .getSpotifyOAuthToken()
-            .then(({ accessToken }) => transferSpotifyPlayback(accessToken, deviceId))
-            .catch(() => {});
+          // Do NOT auto-transfer playback on page load; transfer only when user clicks Play.
+          setSpotifyDeviceId(data.device_id);
         }
       });
 
@@ -260,9 +280,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       player.addListener('player_state_changed', (payload) => {
         const state = payload as SpotifyWebPlayerState | null;
         if (!state || cancelled) return;
+        const posSec = (state.position || 0) / 1000;
+        const durSec = Math.floor((state.duration || 0) / 1000);
+        const prev = prevSpotifyStateRef.current;
+        prevSpotifyStateRef.current = { paused: Boolean(state.paused), position: state.position || 0 };
+
+        progressSyncRef.current = { positionSec: posSec, syncedAtMs: Date.now() };
         setIsPlaying(!state.paused);
-        setCurrentTime(Math.floor((state.position || 0) / 1000));
-        setDuration(Math.floor((state.duration || 0) / 1000));
+        if (durSec > 0) {
+          durationRef.current = durSec;
+          setDuration(durSec);
+        }
+        setCurrentTime(durSec > 0 ? Math.min(durSec, Math.floor(posSec)) : Math.floor(posSec));
+
+        // Track ended in Spotify SDK: transitioned from playing (position > 0) to paused at 0
+        if (prev && !prev.paused && state.paused && (state.position || 0) === 0 && prev.position > 1000) {
+          if (queueIndexRef.current >= 0 && queueIndexRef.current < queueRef.current.length - 1) {
+            void playNextRef.current();
+          }
+        }
       });
 
       player.addListener('authentication_error', () => {
@@ -362,14 +398,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             onStateChange: (ev) => {
               const PS = window.YT?.PlayerState;
               if (ev.data === (PS?.PLAYING ?? 1)) {
+                const cur = ev.target.getCurrentTime?.() || 0;
+                const dur = ev.target.getDuration?.() || 0;
+                progressSyncRef.current = { positionSec: cur, syncedAtMs: Date.now() };
+                if (dur > 0) {
+                  durationRef.current = Math.floor(dur);
+                  setDuration(Math.floor(dur));
+                }
+                setCurrentTime(dur > 0 ? Math.min(Math.floor(dur), Math.floor(cur)) : Math.floor(cur));
                 setIsPlaying(true);
-                const dur = ev.target.getDuration();
-                if (dur > 0) setDuration(Math.floor(dur));
               } else if (ev.data === (PS?.PAUSED ?? 2)) {
+                const cur = ev.target.getCurrentTime?.() || 0;
+                progressSyncRef.current = { positionSec: cur, syncedAtMs: Date.now() };
                 setIsPlaying(false);
               } else if (ev.data === (PS?.ENDED ?? 0)) {
+                progressSyncRef.current = { positionSec: 0, syncedAtMs: Date.now() };
                 setIsPlaying(false);
                 setCurrentTime(0);
+                if (queueIndexRef.current >= 0 && queueIndexRef.current < queueRef.current.length - 1) {
+                  void playNextRef.current();
+                }
               }
             },
             onError: () => {
@@ -383,17 +431,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [loadYoutubeApi]
   );
 
-  // Smooth progress polling while playing
+  // Wall-clock progress sync while playing (prevents 2x drift and clamps to duration)
   useEffect(() => {
     if (!isPlaying || !activeSource) return;
     const timer = window.setInterval(() => {
       if (activeSource === 'youtube' && ytPlayerRef.current) {
         const cur = ytPlayerRef.current.getCurrentTime?.() || 0;
         const dur = ytPlayerRef.current.getDuration?.() || 0;
-        setCurrentTime(Math.floor(cur));
-        if (dur > 0) setDuration(Math.floor(dur));
+        const durFloor = dur > 0 ? Math.floor(dur) : durationRef.current;
+        progressSyncRef.current = { positionSec: cur, syncedAtMs: Date.now() };
+        if (dur > 0) {
+          durationRef.current = durFloor;
+          setDuration(durFloor);
+        }
+        setCurrentTime(durFloor > 0 ? Math.min(durFloor, Math.floor(cur)) : Math.floor(cur));
       } else if (activeSource === 'spotify_sdk') {
-        setCurrentTime((prev) => prev + 1);
+        const elapsedSec = (Date.now() - progressSyncRef.current.syncedAtMs) / 1000;
+        const nextSec = Math.max(0, progressSyncRef.current.positionSec + elapsedSec);
+        const maxDur = durationRef.current;
+        setCurrentTime(maxDur > 0 ? Math.min(maxDur, Math.floor(nextSec)) : Math.floor(nextSec));
       }
     }, 500);
     return () => window.clearInterval(timer);
@@ -408,12 +464,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (spotifyPlayerRef.current) {
       void spotifyPlayerRef.current.pause().catch(() => {});
     }
+    progressSyncRef.current = { positionSec: 0, syncedAtMs: Date.now() };
+    prevSpotifyStateRef.current = null;
+    durationRef.current = 0;
     setCurrentTrack(null);
     setActiveSource(null);
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
     setPlaybackError(null);
+    setQueue([]);
+    setQueueIndex(-1);
   }, []);
 
   const togglePlayPause = useCallback(async () => {
@@ -440,8 +501,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
 
       setPlaybackError(null);
+      progressSyncRef.current = { positionSec: 0, syncedAtMs: Date.now() };
+      prevSpotifyStateRef.current = null;
+      const initialDur = song.duration_ms ? Math.floor(song.duration_ms / 1000) : 0;
+      durationRef.current = initialDur;
       setCurrentTime(0);
-      setDuration(song.duration_ms ? Math.floor(song.duration_ms / 1000) : 0);
+      setDuration(initialDur);
 
       if (playerMode === 'spotify' && spotifyPremiumActive && spotifyDeviceId && song.spotify_id) {
         setCurrentTrack(song);
@@ -478,6 +543,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           if (!res.ok) {
             throw new Error(await parseSpotifyErrorMessage(res));
           }
+          progressSyncRef.current = { positionSec: 0, syncedAtMs: Date.now() };
           setIsPlaying(true);
         } catch (err) {
           setPlaybackError(err instanceof Error ? err.message : 'Spotify SDK playback failed');
@@ -529,6 +595,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const seekTo = useCallback(
     async (seconds: number) => {
       const clamped = Math.max(0, Math.min(seconds, duration || seconds));
+      progressSyncRef.current = { positionSec: clamped, syncedAtMs: Date.now() };
       setCurrentTime(clamped);
       if (activeSource === 'youtube' && ytPlayerRef.current) {
         ytPlayerRef.current.seekTo(clamped, true);
@@ -538,6 +605,80 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     },
     [activeSource, duration]
   );
+
+  const playQueue = useCallback(
+    async (songs: Song[], startIndex = 0) => {
+      if (!songs.length) return;
+      const idx = Math.max(0, Math.min(startIndex, songs.length - 1));
+      setQueue(songs);
+      setQueueIndex(idx);
+      queueRef.current = songs;
+      queueIndexRef.current = idx;
+      await playSong(songs[idx]);
+    },
+    [playSong]
+  );
+
+  const playNext = useCallback(async () => {
+    const list = queueRef.current;
+    const nextIdx = queueIndexRef.current + 1;
+    if (nextIdx >= 0 && nextIdx < list.length) {
+      setQueueIndex(nextIdx);
+      queueIndexRef.current = nextIdx;
+      await playSong(list[nextIdx]);
+    }
+  }, [playSong]);
+
+  const playPrev = useCallback(async () => {
+    const list = queueRef.current;
+    const prevIdx = queueIndexRef.current - 1;
+    if (prevIdx >= 0 && prevIdx < list.length) {
+      setQueueIndex(prevIdx);
+      queueIndexRef.current = prevIdx;
+      await playSong(list[prevIdx]);
+    } else if (currentTrack) {
+      await seekTo(0);
+    }
+  }, [playSong, currentTrack, seekTo]);
+
+  playNextRef.current = playNext;
+
+  const addToQueue = useCallback(
+    (song: Song) => {
+      setQueue((prev) => {
+        if (prev.length === 0 && currentTrack) {
+          setQueueIndex(0);
+          return [currentTrack, song];
+        }
+        return [...prev, song];
+      });
+    },
+    [currentTrack]
+  );
+
+  const removeFromQueue = useCallback((index: number) => {
+    setQueue((prev) => {
+      if (index < 0 || index >= prev.length) return prev;
+      const next = prev.filter((_, i) => i !== index);
+      setQueueIndex((curIdx) => {
+        if (next.length === 0) return -1;
+        if (index < curIdx) return curIdx - 1;
+        if (index === curIdx) return Math.min(curIdx, next.length - 1);
+        return curIdx;
+      });
+      return next;
+    });
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    if (currentTrack) {
+      setQueue([currentTrack]);
+      setQueueIndex(0);
+    } else {
+      setQueue([]);
+      setQueueIndex(-1);
+    }
+  }, [currentTrack]);
 
   const setVolume = useCallback(
     (vol: number) => {
@@ -598,10 +739,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         spotifyStatus,
         spotifyPremiumReady: Boolean(spotifyPremiumActive && spotifyDeviceId),
         manualEditSong,
+        queue,
+        queueIndex,
+        hasNext: queueIndex >= 0 && queueIndex < queue.length - 1,
+        hasPrev: queueIndex > 0,
         openManualYoutubeEditor,
         closeManualYoutubeEditor,
         getEffectiveYoutubeId,
         playSong,
+        playQueue,
+        playNext,
+        playPrev,
+        addToQueue,
+        removeFromQueue,
+        clearQueue,
         togglePlayPause,
         seekTo,
         setVolume,

@@ -199,7 +199,7 @@ export function ReleaseCard({
               {release.rated_track_count}/{release.track_count} {t.tracksShort}
             </span>
           </div>
-          {release.best_song_title && (
+          {release.track_count > 1 && release.best_song_title && (
             <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#e09f5a]/15 border border-[#e09f5a]/30 text-[11px] font-medium text-[#f3c969] max-w-full">
               <Trophy className="w-3 h-3 shrink-0" />
               <span className="truncate">{release.best_song_title}</span>

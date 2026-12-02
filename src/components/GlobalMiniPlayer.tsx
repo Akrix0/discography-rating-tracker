@@ -1,5 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Disc3, Link2, Loader2, Pause, Play, Volume2, X, Youtube } from 'lucide-react';
+import {
+  Disc3,
+  Link2,
+  ListMusic,
+  Loader2,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  Trash2,
+  Volume2,
+  X,
+  Youtube,
+} from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
 import { usePreferences } from '../context/PreferencesContext';
 
@@ -12,7 +25,7 @@ function formatSeconds(sec: number): string {
 }
 
 export function GlobalMiniPlayer() {
-  const { t } = usePreferences();
+  const { t, lang } = usePreferences();
   const {
     currentTrack,
     activeSource,
@@ -23,9 +36,18 @@ export function GlobalMiniPlayer() {
     loadingTrackId,
     playbackError,
     manualEditSong,
+    queue,
+    queueIndex,
+    hasNext,
+    hasPrev,
     openManualYoutubeEditor,
     closeManualYoutubeEditor,
     getEffectiveYoutubeId,
+    playQueue,
+    playNext,
+    playPrev,
+    removeFromQueue,
+    clearQueue,
     togglePlayPause,
     seekTo,
     setVolume,
@@ -37,6 +59,7 @@ export function GlobalMiniPlayer() {
   const [manualInput, setManualInput] = useState('');
   const [manualSaving, setManualSaving] = useState(false);
   const [manualErr, setManualErr] = useState<string | null>(null);
+  const [queueOpen, setQueueOpen] = useState(false);
 
   useEffect(() => {
     if (manualEditSong) {
@@ -112,21 +135,41 @@ export function GlobalMiniPlayer() {
                 )
               )}
 
-              <button
-                type="button"
-                onClick={() => void togglePlayPause()}
-                disabled={loadingTrackId === currentTrack.id}
-                aria-label={isPlaying ? t.playerPauseBtn : t.playerPlayBtn}
-                className="w-9 h-9 rounded-full bg-[#e09f5a] hover:bg-[#d18f49] text-[#0b0c10] flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-50"
-              >
-                {loadingTrackId === currentTrack.id ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : isPlaying ? (
-                  <Pause className="w-4 h-4 fill-current" />
-                ) : (
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
-                )}
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void playPrev()}
+                  disabled={!hasPrev && currentTime <= 2}
+                  aria-label={lang === 'uk' ? 'Попередній трек' : 'Previous track'}
+                  className="p-1.5 rounded-full text-[#9ca3af] hover:text-[#f3efe6] hover:bg-white/10 disabled:opacity-30 transition-colors"
+                >
+                  <SkipBack className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void togglePlayPause()}
+                  disabled={loadingTrackId === currentTrack.id}
+                  aria-label={isPlaying ? t.playerPauseBtn : t.playerPlayBtn}
+                  className="w-9 h-9 rounded-full bg-[#e09f5a] hover:bg-[#d18f49] text-[#0b0c10] flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-50"
+                >
+                  {loadingTrackId === currentTrack.id ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : isPlaying ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void playNext()}
+                  disabled={!hasNext}
+                  aria-label={lang === 'uk' ? 'Наступний трек' : 'Next track'}
+                  className="p-1.5 rounded-full text-[#9ca3af] hover:text-[#f3efe6] hover:bg-white/10 disabled:opacity-30 transition-colors"
+                >
+                  <SkipForward className="w-4 h-4" />
+                </button>
+              </div>
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -162,6 +205,21 @@ export function GlobalMiniPlayer() {
 
               {/* Mobile quick actions */}
               <div className="flex sm:hidden items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setQueueOpen((v) => !v)}
+                  aria-label={lang === 'uk' ? 'Черга відтворення' : 'Playback queue'}
+                  className={`relative p-2 rounded-lg transition-colors ${
+                    queueOpen ? 'text-[#e09f5a] bg-[#e09f5a]/15' : 'text-[#9ca3af] hover:text-[#f3efe6] hover:bg-white/10'
+                  }`}
+                >
+                  <ListMusic className="w-4 h-4" />
+                  {queue.length > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 px-1 rounded-full bg-[#e09f5a] text-[#0b0c10] text-[9px] font-bold font-mono-num">
+                      {queue.length}
+                    </span>
+                  )}
+                </button>
                 {activeSource === 'youtube' && (
                   <button
                     type="button"
@@ -202,8 +260,24 @@ export function GlobalMiniPlayer() {
               </span>
             </div>
 
-            {/* Desktop volume + manual YouTube edit + close */}
+            {/* Desktop volume + queue + manual YouTube edit + close */}
             <div className="hidden sm:flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setQueueOpen((v) => !v)}
+                title={lang === 'uk' ? 'Черга відтворення' : 'Playback queue'}
+                aria-label={lang === 'uk' ? 'Черга відтворення' : 'Playback queue'}
+                className={`relative p-1.5 rounded-lg transition-colors ${
+                  queueOpen ? 'text-[#e09f5a] bg-[#e09f5a]/15' : 'text-[#9ca3af] hover:text-[#f3efe6] hover:bg-white/10'
+                }`}
+              >
+                <ListMusic className="w-4 h-4" />
+                {queue.length > 0 && (
+                  <span className="absolute -top-1 -right-1 px-1 rounded-full bg-[#e09f5a] text-[#0b0c10] text-[9px] font-bold font-mono-num">
+                    {queue.length}
+                  </span>
+                )}
+              </button>
               <Volume2 className="w-4 h-4 text-[#9ca3af]" />
               <input
                 type="range"
@@ -236,6 +310,84 @@ export function GlobalMiniPlayer() {
               </button>
             </div>
           </div>
+
+          {queueOpen && (
+            <div className="max-w-7xl mx-auto mt-2 pt-2 border-t border-white/10">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-xs font-semibold text-[#f3efe6]">
+                  {lang === 'uk' ? `Черга відтворення (${queue.length})` : `Playback Queue (${queue.length})`}
+                </span>
+                <div className="flex items-center gap-2">
+                  {queue.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={clearQueue}
+                      className="text-[11px] text-[#9ca3af] hover:text-[#f87171] inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{lang === 'uk' ? 'Очистити' : 'Clear'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setQueueOpen(false)}
+                    className="text-xs text-[#9ca3af] hover:text-[#f3efe6] px-1"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+              {queue.length === 0 ? (
+                <div className="text-xs text-[#6b7280] py-2">
+                  {lang === 'uk'
+                    ? 'Черга порожня. Натисніть «Слухати альбом» на сторінці релізу.'
+                    : 'Queue is empty. Click "Play Album" on any release page.'}
+                </div>
+              ) : (
+                <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
+                  {queue.map((item, idx) => {
+                    const isCurrent = idx === queueIndex;
+                    return (
+                      <div
+                        key={`${item.id}-${idx}`}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                          isCurrent
+                            ? 'bg-[#e09f5a]/15 border border-[#e09f5a]/35 text-[#f3efe6]'
+                            : 'hover:bg-white/[0.06] text-[#d1d5db]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void playQueue(queue, idx)}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                        >
+                          <span className="font-mono-num text-[10px] text-[#6b7280] w-5 shrink-0">
+                            {isCurrent ? '▶' : `${idx + 1}.`}
+                          </span>
+                          <span className="truncate font-medium">{item.title}</span>
+                          {item.artist_name && (
+                            <span className="text-[11px] text-[#6b7280] truncate hidden sm:inline">
+                              · {item.artist_name}
+                            </span>
+                          )}
+                        </button>
+                        {!isCurrent && (
+                          <button
+                            type="button"
+                            onClick={() => removeFromQueue(idx)}
+                            aria-label="Remove from queue"
+                            className="p-1 text-[#6b7280] hover:text-[#f87171] shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </aside>
       )}
 
