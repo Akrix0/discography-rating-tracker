@@ -21,6 +21,7 @@ import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
 import type {
+  MyBadgesResponse,
   PrivacySettings,
   PublicUserCard,
   PublicUserProfileResponse,
@@ -30,6 +31,7 @@ import type {
 import { RatingInteractions } from '../components/RatingInteractions';
 import { ProfileRatingsView } from '../components/ProfileRatingsView';
 import { AvatarCropModal } from '../components/AvatarCropModal';
+import { OwnerBadgeShelf } from '../components/BadgeShelf';
 
 export function ProfilePage() {
   const { user, refreshMe } = useAuth();
@@ -64,6 +66,7 @@ export function ProfilePage() {
   const [loadingMyRatings, setLoadingMyRatings] = useState(false);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
   const [copiedMySlug, setCopiedMySlug] = useState(false);
+  const [myBadges, setMyBadges] = useState<MyBadgesResponse | null>(null);
 
   const bioRef = useRef<HTMLTextAreaElement | null>(null);
   const hasAutoPickedTabRef = useRef(false);
@@ -102,6 +105,10 @@ export function ProfilePage() {
 
   useEffect(() => {
     void loadSocial();
+    api
+      .getMyBadges()
+      .then(setMyBadges)
+      .catch(() => {});
     const onSocialUpdated = () => {
       void loadSocial();
     };
@@ -512,6 +519,9 @@ export function ProfilePage() {
           </div>
         </form>
       </section>
+
+      {/* Secret Badge Showcase & Inventory (renders nothing if 0 unlocked) */}
+      <OwnerBadgeShelf data={myBadges} onUpdated={setMyBadges} />
 
       {/* Granular Independent Privacy Section */}
       <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-5">

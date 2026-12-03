@@ -641,6 +641,7 @@ export interface PublicUserProfileResponse {
     followsMe: boolean;
     isFriend: boolean;
   };
+  badges?: UnlockedBadge[];
   canViewRatings: boolean;
   canViewNotes: boolean;
   canViewConnections: boolean;
@@ -821,4 +822,155 @@ export interface ContentReportItem {
   status: 'open' | 'resolved' | 'dismissed';
   createdAt: string;
   resolvedAt: string | null;
+}
+
+export interface NextUpItem {
+  id: number;
+  slug: string;
+  title: string;
+  artistId: number;
+  artistName: string;
+  artistSlug: string;
+  releaseDate: string | null;
+  releaseYear: number | null;
+  releaseType: string;
+  category: string;
+  coverUrl: string | null;
+  totalTracks: number;
+  ratedTracks: number;
+  releaseRating: number | null;
+  completionPercent: number;
+  reason: 'needs_album_rating' | 'in_progress' | 'unstarted';
+  priority: number;
+}
+
+export interface NextUpResponse {
+  items: NextUpItem[];
+  studioSummary: {
+    totalAlbums: number;
+    ratedAlbums: number;
+    totalTracks: number;
+    ratedTracks: number;
+    completionPercent: number;
+  };
+}
+
+export interface ScoreDistributionBucket {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface ScoreDistribution {
+  buckets: ScoreDistributionBucket[];
+  total: number;
+  average: number | null;
+  median: number | null;
+  count90Plus: number;
+  count100: number;
+}
+
+export interface TasteAnalyticsResponse {
+  distribution: {
+    songs: ScoreDistribution;
+    releases: ScoreDistribution;
+  };
+  timeline: {
+    years: { year: number; avgRating: number; count: number }[];
+    decades: { decade: number; label: string; avgRating: number; count: number }[];
+  };
+  artistGenerosity: {
+    overallAverage: number | null;
+    mostGenerous: {
+      artistId: number;
+      name: string;
+      slug: string;
+      imageUrl: string | null;
+      avgRating: number;
+      ratedCount: number;
+      delta: number;
+    }[];
+    strictest: {
+      artistId: number;
+      name: string;
+      slug: string;
+      imageUrl: string | null;
+      avgRating: number;
+      ratedCount: number;
+      delta: number;
+    }[];
+  };
+  albumAlgebra: {
+    moreThanSum: {
+      releaseId: number;
+      slug: string;
+      title: string;
+      artistId: number;
+      artistName: string;
+      artistSlug: string;
+      coverUrl: string | null;
+      releaseYear: number | null;
+      releaseRating: number;
+      avgTrackRating: number;
+      ratedTracks: number;
+      totalTracks: number;
+      delta: number;
+    }[];
+    albumForHits: {
+      releaseId: number;
+      slug: string;
+      title: string;
+      artistId: number;
+      artistName: string;
+      artistSlug: string;
+      coverUrl: string | null;
+      releaseYear: number | null;
+      releaseRating: number;
+      avgTrackRating: number;
+      ratedTracks: number;
+      totalTracks: number;
+      delta: number;
+    }[];
+  };
+}
+
+export interface UserCompareTrack {
+  songId: number;
+  title: string;
+  artistName: string;
+  coverUrl: string | null;
+  releaseSlug: string | null;
+  myRating: number;
+  theirRating: number;
+  diff: number;
+}
+
+export interface UserCompareResponse {
+  available: boolean;
+  reason?: 'private' | 'self';
+  commonSongsCount?: number;
+  commonReleasesCount?: number;
+  compatibilityPercent?: number | null;
+  perfectMatches?: UserCompareTrack[];
+  biggestClashes?: UserCompareTrack[];
+}
+
+export interface UnlockedBadge {
+  key: string;
+  category: 'discography' | 'album' | 'activity' | 'milestone';
+  icon: 'crown' | 'flame' | 'gem' | 'zap' | 'refresh' | 'clock' | 'swords' | 'feather' | 'trophy';
+  tier: 'bronze' | 'silver' | 'gold' | 'platinum';
+  titleUk: string;
+  titleEn: string;
+  reasonUk: string;
+  reasonEn: string;
+}
+
+export interface MyBadgesResponse {
+  unlocked: UnlockedBadge[];
+  showcase: UnlockedBadge[];
+  showcaseKeys: string[];
+  showBadges: boolean;
+  maxShowcase: number;
+  hasAny: boolean;
 }

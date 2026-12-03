@@ -39,6 +39,11 @@ export function ArtistsHubPage() {
   const [activeTab, setActiveTab] = useState<'songs' | 'albums' | 'artists'>('songs');
   const [syncingArtistId, setSyncingArtistId] = useState<number | null>(null);
   const [syncProgress, setSyncProgress] = useState<{ percent: number; stage: string } | null>(null);
+  const [syncError, setSyncError] = useState<{
+    artistId: number;
+    message: string;
+    errorCode?: string | null;
+  } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [dragSongId, setDragSongId] = useState<number | null>(null);
@@ -62,11 +67,12 @@ export function ArtistsHubPage() {
     navigate('/');
   };
 
-  const handleSyncArtist = async (artistId: number) => {
+  const handleSyncArtist = async (artistId: number, skipSpotifyApi = false) => {
     setSyncingArtistId(artistId);
     setSyncProgress({ percent: 5, stage: '…' });
+    setSyncError(null);
     try {
-      const { jobId } = await api.syncArtist(artistId);
+      const { jobId } = await api.syncArtist(artistId, { skipSpotifyApi });
       const timer = window.setInterval(async () => {
         try {
           const st = await api.getJobStatus(jobId);
@@ -75,6 +81,7 @@ export function ArtistsHubPage() {
             window.clearInterval(timer);
             setSyncingArtistId(null);
             setSyncProgress(null);
+            setSyncError(null);
             setToast(`${st.artistName}: +${st.addedReleases}, +${st.addedSongs}`);
             await refreshArtists();
             await loadGlobal();
@@ -82,7 +89,15 @@ export function ArtistsHubPage() {
             window.clearInterval(timer);
             setSyncingArtistId(null);
             setSyncProgress(null);
-            setToast(`${t.errorText}: ${st.error}`);
+            const errMsg = st.error || t.errorText;
+            setSyncError({
+              artistId,
+              message: errMsg,
+              errorCode: st.errorCode ?? null,
+            });
+            if (st.errorCode !== 'SPOTIFY_API_FAILED') {
+              setToast(`${t.errorText}: ${errMsg}`);
+            }
           }
         } catch {
           // retry
@@ -277,6 +292,35 @@ export function ArtistsHubPage() {
                     </span>
                   </div>
                 )}
+
+                {!isSyncing &&
+                  syncError &&
+                  syncError.artistId === artist.id &&
+                  syncError.errorCode === 'SPOTIFY_API_FAILED' && (
+                    <div className="rounded-xl bg-[#d95d4e]/10 border border-[#d95d4e]/30 p-3 space-y-2">
+                      <p className="text-[11px] text-[#e87c6f] leading-snug">{syncError.message}</p>
+                      <p className="text-[11px] text-[#9ca3af] leading-snug">
+                        {t.spotifyApiFailedHint}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={syncingArtistId !== null}
+                          onClick={() => void handleSyncArtist(artist.id, true)}
+                          className="px-3 py-1.5 rounded-lg bg-[#e09f5a] hover:bg-[#d18f49] text-[11px] font-semibold text-[#0b0c10] transition-colors cursor-pointer"
+                        >
+                          {t.syncOtherSources}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSyncError(null)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] text-[#f3efe6] transition-colors cursor-pointer"
+                        >
+                          {t.close}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
                   <button

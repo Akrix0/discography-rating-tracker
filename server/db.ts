@@ -478,6 +478,21 @@ async function createSchema(db: Db): Promise<void> {
       resolved_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_content_reports_status ON content_reports(status, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS artist_notes (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      artist_id INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+      note_enc TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, artist_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_badge_showcase (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      badge_key TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, badge_key)
+    );
   `);
 
   // Migrate existing notifications table to include Stage 2/3 types and metadata_json
@@ -583,6 +598,9 @@ async function createSchema(db: Db): Promise<void> {
   }
   if (!colNames.has('slug')) {
     await db.exec('ALTER TABLE users ADD COLUMN slug TEXT;');
+  }
+  if (!colNames.has('show_badges')) {
+    await db.exec('ALTER TABLE users ADD COLUMN show_badges INTEGER NOT NULL DEFAULT 1;');
   }
   await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_slug ON users(slug);');
 

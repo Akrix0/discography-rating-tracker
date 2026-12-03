@@ -22,6 +22,7 @@ import { SettingsDataPage } from './pages/SettingsDataPage';
 import { AuthPage } from './pages/AuthPage';
 import { LandingPage } from './pages/LandingPage';
 import { AdminAnalyticsPage } from './pages/AdminAnalyticsPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { UserProfilePage } from './pages/UserProfilePage';
 import { FriendsPage } from './pages/FriendsPage';
@@ -100,6 +101,7 @@ function AppRoutes() {
                 <Route path="/songs" element={<SongsPage />} />
                 <Route path="/releases" element={<ReleasesPage />} />
                 <Route path="/releases/:idOrSlug" element={<ReleaseDetailPage />} />
+                <Route path="/analytics" element={<AnalyticsPage />} />
                 <Route path="/settings" element={<SettingsDataPage />} />
                 <Route path="/friends" element={<FriendsPage />} />
                 <Route path="/messages" element={<MessagesPage />} />

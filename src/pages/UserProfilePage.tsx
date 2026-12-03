@@ -7,12 +7,14 @@ import {
   Eye,
   EyeOff,
   Flag,
+  Flame,
   HeartHandshake,
   Loader2,
   Lock,
   MessageSquare,
   Music2,
   Search,
+  Sparkles,
   Trophy,
   UserMinus,
   UserPlus,
@@ -23,9 +25,10 @@ import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS } from '../i18n/translations';
-import type { Category, PublicUserCard, PublicUserProfileResponse } from '../types';
+import type { Category, PublicUserCard, PublicUserProfileResponse, UserCompareResponse } from '../types';
 import { RatingInteractions } from '../components/RatingInteractions';
 import { ProfileRatingsView } from '../components/ProfileRatingsView';
+import { PublicBadgeShelf } from '../components/BadgeShelf';
 
 type ProfileTab = 'songs' | 'releases' | 'friends' | 'followers' | 'following';
 
@@ -52,6 +55,8 @@ export function UserProfilePage() {
   const [artistFilter, setArtistFilter] = useState<number | 'all'>('all');
   const [q, setQ] = useState('');
   const [connFilter, setConnFilter] = useState('');
+  const [compareData, setCompareData] = useState<UserCompareResponse | null>(null);
+  const [compareTab, setCompareTab] = useState<'matches' | 'clashes'>('matches');
 
   const loadProfile = useCallback(
     async (resetTabIfLocked = false) => {
@@ -105,6 +110,25 @@ export function UserProfilePage() {
     window.addEventListener('dtr:social-updated', onSocialUpdated);
     return () => window.removeEventListener('dtr:social-updated', onSocialUpdated);
   }, [loadProfile]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!user || !data || !data.canViewRatings || data.profile.id === user.id) {
+      setCompareData(null);
+      return;
+    }
+    api
+      .compareWithUser(data.profile.slug || data.profile.id)
+      .then((res) => {
+        if (!cancelled) setCompareData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setCompareData(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, data]);
 
   if (
     user &&
@@ -546,6 +570,183 @@ export function UserProfilePage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* Public Badge Showcase (only rendered when >= 1 badge) */}
+      <PublicBadgeShelf badges={data.badges || []} />
+
+      {/* Compatibility & Clashes */}
+      {user && canViewRatings && compareData?.available && (
+        <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+              <Sparkles className="w-4 h-4 text-[#e09f5a] shrink-0" />
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#f3efe6]">
+                {t.compareTitle}
+              </h2>
+              {compareData.compatibilityPercent !== null &&
+              compareData.compatibilityPercent !== undefined ? (
+                <span className="px-2.5 py-0.5 rounded-full bg-[#5fb38e]/15 border border-[#5fb38e]/35 text-xs font-mono-num font-bold text-[#7cc9a7]">
+                  {compareData.compatibilityPercent}% ·{' '}
+                  {t.compareCommonTracks(compareData.commonSongsCount || 0)}
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-[11px] font-mono-num text-[#9ca3af]">
+                  {t.compareCommonTracks(compareData.commonSongsCount || 0)}
+                </span>
+              )}
+            </div>
+
+            <Link
+              to={`/messages?user=${profile.id}&draft=${encodeURIComponent(
+                t.compareDraftGeneral(
+                  compareData.compatibilityPercent ?? null,
+                  compareData.commonSongsCount || 0
+                )
+              )}`}
+              className="px-3 py-1.5 rounded-xl bg-[#e09f5a]/15 hover:bg-[#e09f5a]/25 border border-[#e09f5a]/35 text-xs font-semibold text-[#e09f5a] inline-flex items-center gap-1.5 transition-colors shrink-0"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>{t.compareDiscussBtn}</span>
+            </Link>
+          </div>
+
+          {(compareData.commonSongsCount || 0) < 3 ? (
+            <p className="text-xs text-[#9ca3af]">{t.compareNeedMoreTracks}</p>
+          ) : (
+            <div className="space-y-3">
+              <div className="inline-flex rounded-xl bg-[#0b0c10] p-1 border border-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={() => setCompareTab('matches')}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    compareTab === 'matches'
+                      ? 'bg-[#5fb38e] text-[#0b0c10]'
+                      : 'text-[#9ca3af] hover:text-[#f3efe6]'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {t.comparePerfectMatchesTab} ({compareData.perfectMatches?.length || 0})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompareTab('clashes')}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    compareTab === 'clashes'
+                      ? 'bg-[#d95d4e] text-white'
+                      : 'text-[#9ca3af] hover:text-[#f3efe6]'
+                  }`}
+                >
+                  <Flame className="w-3.5 h-3.5" />
+                  <span>
+                    {t.compareClashesTab} ({compareData.biggestClashes?.length || 0})
+                  </span>
+                </button>
+              </div>
+
+              {compareTab === 'matches' ? (
+                (compareData.perfectMatches?.length || 0) === 0 ? (
+                  <p className="text-xs text-[#9ca3af]">{t.compareNoMatches}</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {compareData.perfectMatches!.map((item) => (
+                      <div
+                        key={item.songId}
+                        className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.06] p-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-lg overflow-hidden bg-[#1a1d27] border border-white/10 shrink-0 flex items-center justify-center">
+                            {item.coverUrl ? (
+                              <img
+                                src={item.coverUrl}
+                                alt={item.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Music2 className="w-4 h-4 text-[#4b5563]" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs sm:text-sm font-semibold text-[#f3efe6] truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-[11px] text-[#9ca3af] truncate">
+                              {item.artistName}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right font-mono-num text-xs shrink-0">
+                          <span className="text-[#5fb38e] font-bold">
+                            {t.compareYouLabel}: {item.myRating}
+                          </span>
+                          <span className="text-[#6b7280] mx-1">·</span>
+                          <span className="text-[#e09f5a] font-bold">
+                            {profile.displayName}: {item.theirRating}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : (compareData.biggestClashes?.length || 0) === 0 ? (
+                <p className="text-xs text-[#9ca3af]">{t.compareNoClashes}</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {compareData.biggestClashes!.map((item) => (
+                    <div
+                      key={item.songId}
+                      className="rounded-xl bg-[#0b0c10]/70 border border-[#d95d4e]/25 p-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-lg overflow-hidden bg-[#1a1d27] border border-white/10 shrink-0 flex items-center justify-center">
+                          {item.coverUrl ? (
+                            <img
+                              src={item.coverUrl}
+                              alt={item.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Music2 className="w-4 h-4 text-[#4b5563]" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-semibold text-[#f3efe6] truncate">
+                            {item.title}
+                          </div>
+                          <div className="text-[11px] text-[#9ca3af] truncate">
+                            {item.artistName}
+                          </div>
+                          <div className="text-[11px] font-mono-num text-[#d1d5db] mt-0.5">
+                            {t.compareYouLabel}: <strong className="text-[#e09f5a]">{item.myRating}</strong> vs{' '}
+                            {profile.displayName}: <strong className="text-[#f3efe6]">{item.theirRating}</strong> ·{' '}
+                            <span className="text-[#e87c6f] font-bold">Δ{item.diff}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <Link
+                        to={`/messages?user=${profile.id}&draft=${encodeURIComponent(
+                          t.compareDraftClash(
+                            item.title,
+                            item.artistName,
+                            item.myRating,
+                            item.theirRating
+                          )
+                        )}`}
+                        title={t.compareDiscussBtn}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#d95d4e]/15 hover:bg-[#d95d4e]/25 border border-[#d95d4e]/35 text-[11px] font-semibold text-[#e87c6f] inline-flex items-center gap-1 shrink-0 transition-colors"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{t.compareDiscussBtn}</span>
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Unified Profile Tabs */}

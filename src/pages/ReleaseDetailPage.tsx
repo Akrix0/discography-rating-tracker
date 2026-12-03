@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Calendar,
@@ -37,6 +37,7 @@ import { btnSecondary } from '../components/ui/buttonStyles';
 
 export function ReleaseDetailPage() {
   const { idOrSlug } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { refreshArtists, setSelectedArtistId } = useArtist();
   const { playQueue } = usePlayer();
   const { t, lang, theme } = usePreferences();
@@ -73,6 +74,15 @@ export function ReleaseDetailPage() {
   useEffect(() => {
     void loadRelease();
   }, [loadRelease]);
+
+  useEffect(() => {
+    if (release && searchParams.get('wizard') === '1') {
+      setWizardOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('wizard');
+      setSearchParams(next, { replace: true });
+    }
+  }, [release, searchParams, setSearchParams]);
 
   if (loading) {
     return <div className="h-72 rounded-3xl bg-[#13151c] animate-pulse" />;

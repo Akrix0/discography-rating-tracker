@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Activity, BarChart3, Disc3, HeartHandshake, LogOut, MessageCircle, Music2, Search, Settings, Users, Youtube } from 'lucide-react';
+import { Activity, BarChart3, Disc3, HeartHandshake, LogOut, MessageCircle, Music2, PieChart, Search, Settings, Users, Youtube } from 'lucide-react';
 import { ArtistDropdown } from './ArtistDropdown';
 import { NotificationBell } from './NotificationBell';
 import { PreferencesToggle } from './PreferencesToggle';
@@ -68,6 +68,10 @@ export function Navbar() {
           <NavLink to="/releases" className={desktopLinkClass}>
             <Disc3 className="w-4 h-4 shrink-0" />
             <span>{t.navReleases}</span>
+          </NavLink>
+          <NavLink to="/analytics" className={desktopLinkClass}>
+            <PieChart className="w-4 h-4 shrink-0" />
+            <span>{t.navAnalytics}</span>
           </NavLink>
           <NavLink to="/friends" className={desktopLinkClass}>
             <HeartHandshake className="w-4 h-4 shrink-0" />
@@ -256,6 +260,10 @@ export function Navbar() {
             <Disc3 className="w-4 h-4 shrink-0" />
             <span className="md:hidden truncate max-w-full">{t.navReleasesShort}</span>
             <span className="hidden md:inline whitespace-nowrap">{t.navReleases}</span>
+          </NavLink>
+          <NavLink to="/analytics" className={mobileLinkClass}>
+            <PieChart className="w-4 h-4 shrink-0" />
+            <span className="truncate max-w-full md:whitespace-nowrap">{t.navAnalytics}</span>
           </NavLink>
           <NavLink to="/friends" className={mobileLinkClass}>
             <HeartHandshake className="w-4 h-4 shrink-0" />

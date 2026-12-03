@@ -48,10 +48,23 @@ export function ReleasesPage() {
   const [toast, setToast] = useState<string | null>(null);
 
   const [filters, setFilters] = useState<FilterState>(() => {
+    const studioParam = searchParams.get('studioOnly');
     const catParam = searchParams.get('category');
-    const cats = catParam
-      ? (catParam.split(',').filter((c) => (CATEGORIES as readonly string[]).includes(c)) as Category[])
-      : [];
+    const hasExplicitFilterParams =
+      studioParam !== null || catParam !== null || searchParams.get('hideSecondary') !== null;
+    const savedStudioOnly =
+      !hasExplicitFilterParams &&
+      typeof window !== 'undefined' &&
+      window.localStorage.getItem('dt_studio_only') === '1';
+    const isStudioInit = studioParam === '1' || savedStudioOnly;
+
+    const cats = isStudioInit
+      ? (['Studio Albums'] as Category[])
+      : catParam
+        ? (catParam
+            .split(',')
+            .filter((c) => (CATEGORIES as readonly string[]).includes(c)) as Category[])
+        : [];
     const ratedParam = searchParams.get('ratedStatus');
     const hiddenParam = searchParams.get('hiddenFilter');
     return {
@@ -59,13 +72,18 @@ export function ReleasesPage() {
       q: searchParams.get('q') || '',
       categories: cats,
       ratedStatus: ratedParam === 'rated' || ratedParam === 'unrated' ? ratedParam : 'all',
-      hideSecondary: searchParams.get('hideSecondary') === '1',
+      hideSecondary: isStudioInit ? true : searchParams.get('hideSecondary') === '1',
       hiddenFilter:
         hiddenParam === 'hidden' || hiddenParam === 'all' ? hiddenParam : 'visible',
       sortBy: (searchParams.get('sortBy') as FilterState['sortBy']) || 'release_date',
       sortDir: (searchParams.get('sortDir') as FilterState['sortDir']) || 'desc',
     };
   });
+
+  const isStudioOnly =
+    filters.categories.length === 1 &&
+    filters.categories[0] === 'Studio Albums' &&
+    filters.hideSecondary === true;
 
   useEffect(() => {
     api
@@ -106,18 +124,48 @@ export function ReleasesPage() {
 
   const handleChange = (next: FilterState) => {
     setFilters(next);
+    const nextStudioOnly =
+      next.categories.length === 1 &&
+      next.categories[0] === 'Studio Albums' &&
+      next.hideSecondary === true;
+    try {
+      window.localStorage.setItem('dt_studio_only', nextStudioOnly ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
     const params = new URLSearchParams();
     if (next.q) params.set('q', next.q);
-    if (next.categories.length) params.set('category', next.categories.join(','));
+    if (nextStudioOnly) {
+      params.set('studioOnly', '1');
+    } else {
+      if (next.categories.length) params.set('category', next.categories.join(','));
+      if (next.hideSecondary) params.set('hideSecondary', '1');
+    }
     if (next.ratedStatus !== 'all') params.set('ratedStatus', next.ratedStatus);
     if (next.year) params.set('year', next.year);
-    if (next.hideSecondary) params.set('hideSecondary', '1');
     if (next.hiddenFilter && next.hiddenFilter !== 'visible') {
       params.set('hiddenFilter', next.hiddenFilter);
     }
     if (next.sortBy !== 'release_date') params.set('sortBy', next.sortBy);
     if (next.sortDir !== 'desc') params.set('sortDir', next.sortDir);
     setSearchParams(params, { replace: true });
+  };
+
+  const handleToggleStudioOnly = () => {
+    if (isStudioOnly) {
+      handleChange({
+        ...filters,
+        categories: [],
+        hideSecondary: false,
+      });
+    } else {
+      handleChange({
+        ...filters,
+        categories: ['Studio Albums'],
+        hideSecondary: true,
+        hiddenFilter: 'visible',
+      });
+    }
   };
 
   const handleToggleHidden = async (release: Release) => {
@@ -375,6 +423,8 @@ export function ReleasesPage() {
         onReset={() => handleChange(DEFAULT_FILTERS)}
         totalResults={releases.length}
         mode="releases"
+        studioOnly={isStudioOnly}
+        onToggleStudioOnly={handleToggleStudioOnly}
       />
 
       {loading && !hasLoadedOnce.current ? (

@@ -13,6 +13,8 @@ import type {
   GlobalStatsResponse,
   ImportJobStatus,
   ImportPreferences,
+  MyBadgesResponse,
+  NextUpResponse,
   NotificationsResponse,
   PrivacySettings,
   PublicStatsResponse,
@@ -30,6 +32,8 @@ import type {
   SocialOverviewResponse,
   Song,
   StatsResponse,
+  TasteAnalyticsResponse,
+  UserCompareResponse,
   UserTag,
 } from './types';
 
@@ -134,10 +138,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  syncArtist: (artistId: number, prefs?: ImportPreferences) =>
+  syncArtist: (
+    artistId: number,
+    options?: { prefs?: ImportPreferences; skipSpotifyApi?: boolean }
+  ) =>
     request<{ jobId: string }>(`/api/artists/${artistId}/sync`, {
       method: 'POST',
-      body: JSON.stringify({ prefs }),
+      body: JSON.stringify({
+        ...(options?.prefs ? { prefs: options.prefs } : {}),
+        skipSpotifyApi: options?.skipSpotifyApi === true,
+      }),
     }),
   getJobStatus: (jobId: string) => request<ImportJobStatus>(`/api/jobs/${jobId}`),
   deleteArtist: (artistId: number) =>
@@ -146,6 +156,17 @@ export const api = {
   getGlobalStats: () => request<GlobalStatsResponse>('/api/global/stats'),
   getStats: (artistId: number | null) =>
     request<StatsResponse>(`/api/stats${artistId ? `?artistId=${artistId}` : ''}`),
+  getNextUp: (artistId: number | null, studioOnly = false) => {
+    const p = new URLSearchParams();
+    if (artistId) p.set('artistId', String(artistId));
+    if (studioOnly) p.set('studioOnly', '1');
+    const qs = p.toString();
+    return request<NextUpResponse>(`/api/next-up${qs ? `?${qs}` : ''}`);
+  },
+  getTasteAnalytics: (artistId: number | null) =>
+    request<TasteAnalyticsResponse>(
+      `/api/analytics/taste${artistId ? `?artistId=${artistId}` : ''}`
+    ),
   getFilterMeta: (artistId: number | null, hideSecondary: boolean) => {
     const p = new URLSearchParams();
     if (artistId) p.set('artistId', String(artistId));
@@ -253,6 +274,17 @@ export const api = {
       { method: 'PUT', body: JSON.stringify({ note }) }
     ),
 
+  getArtistNote: (artistId: number) =>
+    request<{ artistId: number; note: string; updatedAt: string | null }>(
+      `/api/artists/${artistId}/note`
+    ),
+
+  saveArtistNote: (artistId: number, note: string) =>
+    request<{ artistId: number; note: string; updatedAt: string }>(
+      `/api/artists/${artistId}/note`,
+      { method: 'PUT', body: JSON.stringify({ note }) }
+    ),
+
   setReleaseBestTrack: (releaseId: number, songId: number | null) =>
     request<{
       ok: boolean;
@@ -338,6 +370,16 @@ export const api = {
     request<PublicUserProfileResponse>(
       `/api/social/users/${encodeURIComponent(String(idOrSlug))}`
     ),
+  compareWithUser: (idOrSlug: number | string) =>
+    request<UserCompareResponse>(
+      `/api/social/users/${encodeURIComponent(String(idOrSlug))}/compare`
+    ),
+  getMyBadges: () => request<MyBadgesResponse>('/api/me/badges'),
+  updateBadgeShowcase: (showcaseKeys: string[], showBadges: boolean) =>
+    request<MyBadgesResponse>('/api/me/badges/showcase', {
+      method: 'PUT',
+      body: JSON.stringify({ showcaseKeys, showBadges }),
+    }),
   getNotifications: () => request<NotificationsResponse>('/api/social/notifications'),
   markNotificationsRead: (id?: number) =>
     request<{ ok: boolean; unreadCount: number }>('/api/social/notifications/read', {

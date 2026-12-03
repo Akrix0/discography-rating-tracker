@@ -51,7 +51,8 @@ export function MessagesPage() {
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
 
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => searchParams.get('draft') || '');
+  const appliedDraftRef = useRef<string | null>(searchParams.get('draft'));
   const [replyTo, setReplyTo] = useState<DirectMessageDTO | null>(null);
   const [pendingShare, setPendingShare] = useState<ShareRatingSelection | null>(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
@@ -85,7 +86,17 @@ export function MessagesPage() {
     if (initialPeerId && Number.isInteger(initialPeerId) && initialPeerId > 0) {
       setActivePeerId(initialPeerId);
     }
-  }, [initialPeerId]);
+    const incomingDraft = searchParams.get('draft');
+    if (incomingDraft && incomingDraft !== appliedDraftRef.current) {
+      appliedDraftRef.current = incomingDraft;
+      setDraft(incomingDraft);
+    }
+    if (incomingDraft) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('draft');
+      setSearchParams(next, { replace: true });
+    }
+  }, [initialPeerId, searchParams, setSearchParams]);
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.peer.id === activePeerId) || null,

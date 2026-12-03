@@ -1,6 +1,7 @@
 import express from 'express';
 import type { Db } from '../db.ts';
 import { requireAuth } from './auth.ts';
+import { getUserBadgesPayload } from '../services/badges.ts';
 import { createRateLimiter, decryptText, slugifyNickname } from '../services/security.ts';
 import {
   buildReactionSummaries,
@@ -739,6 +740,12 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
       ? connRows.filter((r) => Boolean(Number(r.target_follows || 0))).map(mapPublicUserCard)
       : [];
 
+    const badgePayload = canViewRatings
+      ? await getUserBadgesPayload(db, targetId)
+      : null;
+    const publicBadges =
+      canViewRatings && badgePayload && badgePayload.showBadges ? badgePayload.showcase : [];
+
     res.json({
       profile,
       counts: {
@@ -747,6 +754,7 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
         following: followingList.length,
       },
       relationship,
+      badges: publicBadges,
       canViewRatings,
       canViewNotes,
       canViewConnections,
@@ -825,6 +833,170 @@ export function createSocialRouter(getDbFn: () => Promise<Db>) {
         updatedAt: String(r.rating_updated_at || r.note_updated_at || ''),
       })),
     });
+  });
+
+  router.get('/users/:idOrSlug/compare', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user!.id;
+    const ownerRow = await resolveTargetUser(db, req.params.idOrSlug);
+    if (!ownerRow) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+    const targetId = Number(ownerRow.id);
+    if (targetId === viewerId) {
+      res.json({ available: false, reason: 'self' });
+      return;
+    }
+    if (await isBlockedEitherWay(db, viewerId, targetId)) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+
+    const relationship = await getRelationship(db, viewerId, targetId);
+    const ratingsMode = parseVisibility(ownerRow.ratings_visibility, 'everyone');
+    const canViewRatings = await evaluateScopeAccess(
+      db,
+      targetId,
+      viewerId,
+      ratingsMode,
+      'ratings',
+      relationship.isFriend
+    );
+
+    if (!canViewRatings) {
+      res.json({ available: false, reason: 'private' });
+      return;
+    }
+
+    const commonSongs = await db.all<{
+      song_id: number;
+      title: string;
+      artist_name: string;
+      cover_url: string | null;
+      release_slug: string | null;
+      my_rating: number;
+      their_rating: number;
+    }>(
+      `SELECT
+        s.id AS song_id,
+        s.title,
+        a.name AS artist_name,
+        COALESCE(s.cover_url, pr.cover_url) AS cover_url,
+        pr.slug AS release_slug,
+        sr_me.rating AS my_rating,
+        sr_them.rating AS their_rating
+      FROM song_ratings sr_me
+      JOIN song_ratings sr_them ON sr_them.song_id = sr_me.song_id AND sr_them.user_id = ? AND sr_them.rating IS NOT NULL
+      JOIN songs s ON s.id = sr_me.song_id
+      JOIN artists a ON a.id = s.artist_id
+      LEFT JOIN releases pr ON pr.id = s.primary_release_id
+      WHERE sr_me.user_id = ? AND sr_me.rating IS NOT NULL`,
+      [targetId, viewerId]
+    );
+
+    const commonReleasesRow = await db.get<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt
+       FROM release_ratings rr_me
+       JOIN release_ratings rr_them
+         ON rr_them.release_id = rr_me.release_id
+        AND rr_them.user_id = ?
+        AND rr_them.rating IS NOT NULL
+       WHERE rr_me.user_id = ? AND rr_me.rating IS NOT NULL`,
+      [targetId, viewerId]
+    );
+
+    const commonSongsCount = commonSongs.length;
+    const commonReleasesCount = Number(commonReleasesRow?.cnt || 0);
+
+    const mapped = commonSongs.map((row) => {
+      const myRating = Number(row.my_rating);
+      const theirRating = Number(row.their_rating);
+      const diff = Math.abs(myRating - theirRating);
+      return {
+        songId: Number(row.song_id),
+        title: String(row.title),
+        artistName: String(row.artist_name),
+        coverUrl: row.cover_url ? String(row.cover_url) : null,
+        releaseSlug: row.release_slug ? String(row.release_slug) : null,
+        myRating,
+        theirRating,
+        diff,
+      };
+    });
+
+    const compatibilityPercent =
+      commonSongsCount >= 3
+        ? Math.max(
+            0,
+            Math.round(
+              100 - mapped.reduce((sum, item) => sum + item.diff, 0) / commonSongsCount
+            )
+          )
+        : null;
+
+    const perfectMatches = mapped
+      .filter((x) => x.myRating >= 90 && x.theirRating >= 90)
+      .sort(
+        (a, b) =>
+          b.myRating + b.theirRating - (a.myRating + a.theirRating) ||
+          a.diff - b.diff ||
+          a.title.localeCompare(b.title)
+      )
+      .slice(0, 8);
+
+    const biggestClashes = mapped
+      .filter((x) => x.diff >= 15)
+      .sort(
+        (a, b) =>
+          b.diff - a.diff ||
+          b.myRating + b.theirRating - (a.myRating + a.theirRating) ||
+          a.title.localeCompare(b.title)
+      )
+      .slice(0, 8);
+
+    res.json({
+      available: true,
+      commonSongsCount,
+      commonReleasesCount,
+      compatibilityPercent,
+      perfectMatches,
+      biggestClashes,
+    });
+  });
+
+  router.get('/users/:idOrSlug/badges', async (req, res) => {
+    const db = await getDbFn();
+    const viewerId = req.user ? req.user.id : null;
+    const ownerRow = await resolveTargetUser(db, req.params.idOrSlug);
+    if (!ownerRow) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+    const targetId = Number(ownerRow.id);
+    if (viewerId !== null && (await isBlockedEitherWay(db, viewerId, targetId))) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+    const relationship =
+      viewerId !== null
+        ? await getRelationship(db, viewerId, targetId)
+        : { iFollow: false, followsMe: false, isFriend: false };
+    const ratingsMode = parseVisibility(ownerRow.ratings_visibility, 'everyone');
+    const canViewRatings = await evaluateScopeAccess(
+      db,
+      targetId,
+      viewerId,
+      ratingsMode,
+      'ratings',
+      relationship.isFriend
+    );
+    if (!canViewRatings) {
+      res.json({ badges: [] });
+      return;
+    }
+    const payload = await getUserBadgesPayload(db, targetId);
+    res.json({ badges: payload.showBadges ? payload.showcase : [] });
   });
 
   // ---------------------------------------------------------------------------

@@ -15,6 +15,7 @@ import { createMediaRouter } from './routes/media.ts';
 import { createPlayerRouter } from './routes/player.ts';
 import { createSocialRouter } from './routes/social.ts';
 import { createTracksRouter } from './routes/tracks.ts';
+import { computeUnlockedBadges, getUserBadgesPayload, MAX_SHOWCASE_BADGES } from './services/badges.ts';
 import { createWsServer } from './ws.ts';
 import { searchArtistCandidates } from './services/artistSearch.ts';
 import { getJobStatus, startArtistImportJob } from './services/catalogBuilder.ts';
@@ -545,7 +546,65 @@ app.get('/api/health', async (_req, res) => {
 
 // Auth, Social & Analytics routes
 app.use('/api/auth', createAuthRouter(getDb));
-app.use('/api/social', createSocialRouter(getDb));
+const socialRouter = createSocialRouter(getDb);
+app.use('/api/social', socialRouter);
+app.get('/api/users/:idOrSlug/compare', (req, res, next) => {
+  req.url = `/users/${encodeURIComponent(String(req.params.idOrSlug))}/compare`;
+  socialRouter(req, res, next);
+});
+app.get('/api/users/:idOrSlug/badges', (req, res, next) => {
+  req.url = `/users/${encodeURIComponent(String(req.params.idOrSlug))}/badges`;
+  socialRouter(req, res, next);
+});
+
+app.get('/api/me/badges', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const payload = await getUserBadgesPayload(db, req.user!.id);
+  res.json(payload);
+});
+
+app.put('/api/me/badges/showcase', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const userId = req.user!.id;
+  const rawKeys = req.body?.showcaseKeys;
+  const showBadges =
+    typeof req.body?.showBadges === 'boolean' ? req.body.showBadges : true;
+
+  if (!Array.isArray(rawKeys)) {
+    res.status(400).json({ error: 'Некоректний список бейджів вітрини.' });
+    return;
+  }
+  const uniqueKeys = Array.from(
+    new Set(rawKeys.filter((k): k is string => typeof k === 'string' && k.trim().length > 0))
+  );
+  if (uniqueKeys.length > MAX_SHOWCASE_BADGES) {
+    res.status(400).json({
+      error: `На вітрині може бути не більше ${MAX_SHOWCASE_BADGES} бейджів.`,
+    });
+    return;
+  }
+
+  const unlocked = await computeUnlockedBadges(db, userId);
+  const unlockedSet = new Set(unlocked.map((b) => b.key));
+  for (const key of uniqueKeys) {
+    if (!unlockedSet.has(key)) {
+      res.status(400).json({ error: 'Неможливо додати на вітрину невідкритий бейдж.' });
+      return;
+    }
+  }
+
+  await db.run('UPDATE users SET show_badges = ? WHERE id = ?', [showBadges ? 1 : 0, userId]);
+  await db.run('DELETE FROM user_badge_showcase WHERE user_id = ?', [userId]);
+  for (let i = 0; i < uniqueKeys.length; i++) {
+    await db.run(
+      'INSERT INTO user_badge_showcase (user_id, badge_key, sort_order) VALUES (?, ?, ?)',
+      [userId, uniqueKeys[i], i]
+    );
+  }
+
+  const payload = await getUserBadgesPayload(db, userId);
+  res.json(payload);
+});
 app.use('/api/messages', createMessagesRouter(getDb));
 app.use('/api/media', createMediaRouter(getDb));
 app.use('/api/player', createPlayerRouter(getDb));
@@ -1063,6 +1122,435 @@ app.get('/api/stats', requireAuth, async (req, res) => {
     topSongs: await hydrateSongs(db, topSongsRaw, userId),
     topAlbums: mapReleaseRows(topAlbumsRaw),
     nextUnratedSongs: await hydrateSongs(db, nextUnratedRaw, userId),
+  });
+});
+
+app.get('/api/next-up', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const userId = req.user!.id;
+  const artistId = parseArtistIdParam(req.query.artistId);
+  const studioOnly = req.query.studioOnly === '1' || req.query.studioOnly === 'true';
+
+  const whereParts = [
+    `NOT EXISTS (SELECT 1 FROM user_hidden_releases uhr WHERE uhr.user_id = ? AND uhr.release_id = r.id)`,
+  ];
+  const params: (string | number)[] = [userId, userId, userId, userId];
+  if (artistId) {
+    whereParts.push('r.artist_id = ?');
+    params.push(artistId);
+  }
+
+  const rows = await db.all<{
+    id: number;
+    slug: string;
+    title: string;
+    artist_id: number;
+    artist_name: string;
+    artist_slug: string;
+    release_date: string | null;
+    release_year: number | null;
+    release_type: string;
+    category: string;
+    cover_url: string | null;
+    is_alt_or_secondary: number;
+    total_tracks: number;
+    rated_tracks: number;
+    release_rating: number | null;
+  }>(
+    `SELECT
+      r.id,
+      r.slug,
+      r.title,
+      r.artist_id,
+      a.name AS artist_name,
+      a.slug AS artist_slug,
+      r.release_date,
+      r.release_year,
+      r.release_type,
+      r.category,
+      r.cover_url,
+      r.is_alt_or_secondary,
+      COUNT(DISTINCT rs.song_id) AS total_tracks,
+      COUNT(DISTINCT CASE WHEN sr.rating IS NOT NULL THEN rs.song_id END) AS rated_tracks,
+      rr.rating AS release_rating
+    FROM releases r
+    JOIN artists a ON a.id = r.artist_id
+    JOIN user_artists ua ON ua.artist_id = r.artist_id AND ua.user_id = ?
+    LEFT JOIN release_songs rs ON rs.release_id = r.id
+    LEFT JOIN song_ratings sr ON sr.song_id = rs.song_id AND sr.user_id = ? AND sr.rating IS NOT NULL
+    LEFT JOIN release_ratings rr ON rr.release_id = r.id AND rr.user_id = ?
+    WHERE ${whereParts.join(' AND ')}
+    GROUP BY r.id`,
+    params
+  );
+
+  const studioRows = rows.filter(
+    (r) => r.category === 'Studio Albums' && Number(r.is_alt_or_secondary) === 0
+  );
+  const studioTotalAlbums = studioRows.length;
+  const studioRatedAlbums = studioRows.filter((r) => r.release_rating !== null).length;
+  const studioTotalTracks = studioRows.reduce((acc, r) => acc + Number(r.total_tracks || 0), 0);
+  const studioRatedTracks = studioRows.reduce((acc, r) => acc + Number(r.rated_tracks || 0), 0);
+  const studioCompletionPercent =
+    studioTotalTracks > 0 ? Math.round((studioRatedTracks / studioTotalTracks) * 1000) / 10 : 0;
+
+  const candidates = rows
+    .map((r) => {
+      const totalTracks = Number(r.total_tracks || 0);
+      const ratedTracks = Number(r.rated_tracks || 0);
+      const releaseRating = r.release_rating !== null ? Number(r.release_rating) : null;
+      const isStudio = r.category === 'Studio Albums' && Number(r.is_alt_or_secondary) === 0;
+      return {
+        ...r,
+        total_tracks: totalTracks,
+        rated_tracks: ratedTracks,
+        release_rating: releaseRating,
+        isStudio,
+      };
+    })
+    .filter((r) => {
+      if (r.total_tracks <= 0) return false;
+      if (studioOnly && !r.isStudio) return false;
+      if (r.rated_tracks >= r.total_tracks && r.release_rating !== null) return false;
+      return true;
+    })
+    .map((r) => {
+      let priority: number;
+      let reason: 'needs_album_rating' | 'in_progress' | 'unstarted';
+      if (r.rated_tracks >= r.total_tracks && r.release_rating === null) {
+        reason = 'needs_album_rating';
+        priority = r.isStudio ? 1 : 4;
+      } else if (r.rated_tracks > 0) {
+        reason = 'in_progress';
+        priority = r.isStudio ? 2 : 5;
+      } else {
+        reason = 'unstarted';
+        priority = r.isStudio ? 3 : 6;
+      }
+      const completionRatio = r.total_tracks > 0 ? r.rated_tracks / r.total_tracks : 0;
+      return {
+        id: r.id,
+        slug: r.slug,
+        title: r.title,
+        artistId: r.artist_id,
+        artistName: r.artist_name,
+        artistSlug: r.artist_slug,
+        releaseDate: r.release_date,
+        releaseYear: r.release_year,
+        releaseType: r.release_type,
+        category: r.category,
+        coverUrl: r.cover_url,
+        totalTracks: r.total_tracks,
+        ratedTracks: r.rated_tracks,
+        releaseRating: r.release_rating,
+        completionPercent: Math.round(completionRatio * 100),
+        reason,
+        priority,
+      };
+    });
+
+  candidates.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    if (a.reason === 'in_progress' && b.reason === 'in_progress') {
+      if (b.completionPercent !== a.completionPercent) {
+        return b.completionPercent - a.completionPercent;
+      }
+    }
+    const dateA = a.releaseDate || '9999-99-99';
+    const dateB = b.releaseDate || '9999-99-99';
+    if (dateA !== dateB) return dateA.localeCompare(dateB);
+    return a.title.localeCompare(b.title);
+  });
+
+  res.json({
+    items: candidates.slice(0, 3),
+    studioSummary: {
+      totalAlbums: studioTotalAlbums,
+      ratedAlbums: studioRatedAlbums,
+      totalTracks: studioTotalTracks,
+      ratedTracks: studioRatedTracks,
+      completionPercent: studioCompletionPercent,
+    },
+  });
+});
+
+app.get('/api/analytics/taste', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const userId = req.user!.id;
+  const artistId = parseArtistIdParam(req.query.artistId);
+
+  const buildDistribution = (ratings: number[]) => {
+    const buckets = [
+      { key: '<50', label: '<50', count: 0 },
+      { key: '50-59', label: '50–59', count: 0 },
+      { key: '60-69', label: '60–69', count: 0 },
+      { key: '70-79', label: '70–79', count: 0 },
+      { key: '80-89', label: '80–89', count: 0 },
+      { key: '90-99', label: '90–99', count: 0 },
+      { key: '100', label: '100', count: 0 },
+    ];
+    if (ratings.length === 0) {
+      return {
+        buckets,
+        total: 0,
+        average: null as number | null,
+        median: null as number | null,
+        count90Plus: 0,
+        count100: 0,
+      };
+    }
+    const sorted = [...ratings].sort((a, b) => a - b);
+    let sum = 0;
+    let count90Plus = 0;
+    let count100 = 0;
+    for (const r of sorted) {
+      sum += r;
+      if (r >= 90) count90Plus++;
+      if (r === 100) count100++;
+      if (r < 50) buckets[0].count++;
+      else if (r < 60) buckets[1].count++;
+      else if (r < 70) buckets[2].count++;
+      else if (r < 80) buckets[3].count++;
+      else if (r < 90) buckets[4].count++;
+      else if (r < 100) buckets[5].count++;
+      else buckets[6].count++;
+    }
+    const mid = Math.floor(sorted.length / 2);
+    const median =
+      sorted.length % 2 === 1
+        ? sorted[mid]
+        : Math.round(((sorted[mid - 1] + sorted[mid]) / 2) * 10) / 10;
+    return {
+      buckets,
+      total: sorted.length,
+      average: Math.round((sum / sorted.length) * 10) / 10,
+      median,
+      count90Plus,
+      count100,
+    };
+  };
+
+  // 1. Song ratings (scoped)
+  const songRows = await db.all<{
+    rating: number;
+    release_year: number | null;
+    artist_id: number;
+  }>(
+    `SELECT sr.rating, pr.release_year, s.artist_id
+     FROM song_ratings sr
+     JOIN songs s ON s.id = sr.song_id
+     JOIN user_artists ua ON ua.artist_id = s.artist_id AND ua.user_id = ?
+     LEFT JOIN releases pr ON pr.id = s.primary_release_id
+     WHERE sr.user_id = ? AND sr.rating IS NOT NULL
+     ${artistId ? 'AND s.artist_id = ?' : ''}`,
+    artistId ? [userId, userId, artistId] : [userId, userId]
+  );
+
+  // 2. Release ratings (scoped, excluding hidden)
+  const releaseRatingRows = await db.all<{ rating: number }>(
+    `SELECT rr.rating
+     FROM release_ratings rr
+     JOIN releases r ON r.id = rr.release_id
+     JOIN user_artists ua ON ua.artist_id = r.artist_id AND ua.user_id = ?
+     WHERE rr.user_id = ? AND rr.rating IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM user_hidden_releases uhr WHERE uhr.user_id = ? AND uhr.release_id = r.id)
+     ${artistId ? 'AND r.artist_id = ?' : ''}`,
+    artistId ? [userId, userId, userId, artistId] : [userId, userId, userId]
+  );
+
+  const songRatingsArr = songRows.map((r) => Number(r.rating));
+  const releaseRatingsArr = releaseRatingRows.map((r) => Number(r.rating));
+
+  // 3. Favorite years (>= 3 tracks) & decades (>= 5 tracks)
+  const yearMap = new Map<number, { sum: number; count: number }>();
+  const decadeMap = new Map<number, { sum: number; count: number }>();
+  for (const row of songRows) {
+    const yr = row.release_year !== null ? Number(row.release_year) : null;
+    if (!yr || yr < 1900 || yr > 2100) continue;
+    const rating = Number(row.rating);
+    const yEntry = yearMap.get(yr) || { sum: 0, count: 0 };
+    yEntry.sum += rating;
+    yEntry.count += 1;
+    yearMap.set(yr, yEntry);
+
+    const dec = Math.floor(yr / 10) * 10;
+    const dEntry = decadeMap.get(dec) || { sum: 0, count: 0 };
+    dEntry.sum += rating;
+    dEntry.count += 1;
+    decadeMap.set(dec, dEntry);
+  }
+
+  const years = Array.from(yearMap.entries())
+    .filter(([, v]) => v.count >= 3)
+    .map(([year, v]) => ({
+      year,
+      avgRating: Math.round((v.sum / v.count) * 10) / 10,
+      count: v.count,
+    }))
+    .sort((a, b) => a.year - b.year);
+
+  const decades = Array.from(decadeMap.entries())
+    .filter(([, v]) => v.count >= 5)
+    .map(([decade, v]) => ({
+      decade,
+      label: `${decade}s`,
+      avgRating: Math.round((v.sum / v.count) * 10) / 10,
+      count: v.count,
+    }))
+    .sort((a, b) => a.decade - b.decade);
+
+  // 4. Strictest & most generous discographies (across all user artists, >= 5 rated songs)
+  const overallAvgRow = await db.get<{ avg: number | null }>(
+    `SELECT ROUND(AVG(sr.rating), 1) AS avg
+     FROM song_ratings sr
+     JOIN songs s ON s.id = sr.song_id
+     JOIN user_artists ua ON ua.artist_id = s.artist_id AND ua.user_id = ?
+     WHERE sr.user_id = ? AND sr.rating IS NOT NULL`,
+    [userId, userId]
+  );
+  const overallAverage =
+    overallAvgRow?.avg !== null && overallAvgRow?.avg !== undefined
+      ? Number(overallAvgRow.avg)
+      : null;
+
+  const artistAggRows = await db.all<{
+    artist_id: number;
+    name: string;
+    slug: string;
+    image_url: string | null;
+    avg_rating: number;
+    rated_count: number;
+  }>(
+    `SELECT
+      a.id AS artist_id,
+      a.name,
+      a.slug,
+      a.image_url,
+      ROUND(AVG(sr.rating), 1) AS avg_rating,
+      COUNT(sr.rating) AS rated_count
+    FROM song_ratings sr
+    JOIN songs s ON s.id = sr.song_id
+    JOIN artists a ON a.id = s.artist_id
+    JOIN user_artists ua ON ua.artist_id = a.id AND ua.user_id = ?
+    WHERE sr.user_id = ? AND sr.rating IS NOT NULL
+    GROUP BY a.id
+    HAVING COUNT(sr.rating) >= 5`,
+    [userId, userId]
+  );
+
+  const artistStats = artistAggRows.map((a) => {
+    const avgRating = Number(a.avg_rating);
+    const delta =
+      overallAverage !== null ? Math.round((avgRating - overallAverage) * 10) / 10 : 0;
+    return {
+      artistId: a.artist_id,
+      name: a.name,
+      slug: a.slug,
+      imageUrl: a.image_url,
+      avgRating,
+      ratedCount: Number(a.rated_count),
+      delta,
+    };
+  });
+
+  const mostGenerous = [...artistStats]
+    .sort((a, b) => b.delta - a.delta || b.avgRating - a.avgRating)
+    .slice(0, 5);
+  const strictest = [...artistStats]
+    .sort((a, b) => a.delta - b.delta || a.avgRating - b.avgRating)
+    .slice(0, 5);
+
+  // 5. Album Algebra: releases (non-1-track) with release_rating AND >= 3 rated tracks
+  const algebraRows = await db.all<{
+    release_id: number;
+    slug: string;
+    title: string;
+    artist_id: number;
+    artist_name: string;
+    artist_slug: string;
+    cover_url: string | null;
+    release_year: number | null;
+    release_rating: number;
+    avg_track_rating: number;
+    rated_tracks: number;
+    total_tracks: number;
+  }>(
+    `SELECT
+      r.id AS release_id,
+      r.slug,
+      r.title,
+      r.artist_id,
+      a.name AS artist_name,
+      a.slug AS artist_slug,
+      r.cover_url,
+      r.release_year,
+      rr.rating AS release_rating,
+      ROUND(AVG(sr.rating), 1) AS avg_track_rating,
+      COUNT(DISTINCT CASE WHEN sr.rating IS NOT NULL THEN rs.song_id END) AS rated_tracks,
+      COUNT(DISTINCT rs.song_id) AS total_tracks
+    FROM release_ratings rr
+    JOIN releases r ON r.id = rr.release_id
+    JOIN artists a ON a.id = r.artist_id
+    JOIN user_artists ua ON ua.artist_id = r.artist_id AND ua.user_id = ?
+    JOIN release_songs rs ON rs.release_id = r.id
+    LEFT JOIN song_ratings sr ON sr.song_id = rs.song_id AND sr.user_id = ? AND sr.rating IS NOT NULL
+    WHERE rr.user_id = ? AND rr.rating IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM user_hidden_releases uhr WHERE uhr.user_id = ? AND uhr.release_id = r.id)
+    ${artistId ? 'AND r.artist_id = ?' : ''}
+    GROUP BY r.id
+    HAVING COUNT(DISTINCT rs.song_id) > 1
+       AND COUNT(DISTINCT CASE WHEN sr.rating IS NOT NULL THEN rs.song_id END) >= 3`,
+    artistId ? [userId, userId, userId, userId, artistId] : [userId, userId, userId, userId]
+  );
+
+  const algebraItems = algebraRows.map((row) => {
+    const releaseRating = Number(row.release_rating);
+    const avgTrackRating = Number(row.avg_track_rating);
+    const delta = Math.round((releaseRating - avgTrackRating) * 10) / 10;
+    return {
+      releaseId: row.release_id,
+      slug: row.slug,
+      title: row.title,
+      artistId: row.artist_id,
+      artistName: row.artist_name,
+      artistSlug: row.artist_slug,
+      coverUrl: row.cover_url,
+      releaseYear: row.release_year,
+      releaseRating,
+      avgTrackRating,
+      ratedTracks: Number(row.rated_tracks),
+      totalTracks: Number(row.total_tracks),
+      delta,
+    };
+  });
+
+  const moreThanSum = algebraItems
+    .filter((x) => x.delta > 0)
+    .sort((a, b) => b.delta - a.delta)
+    .slice(0, 5);
+  const albumForHits = algebraItems
+    .filter((x) => x.delta < 0)
+    .sort((a, b) => a.delta - b.delta)
+    .slice(0, 5);
+
+  res.json({
+    distribution: {
+      songs: buildDistribution(songRatingsArr),
+      releases: buildDistribution(releaseRatingsArr),
+    },
+    timeline: {
+      years,
+      decades,
+    },
+    artistGenerosity: {
+      overallAverage,
+      mostGenerous,
+      strictest,
+    },
+    albumAlgebra: {
+      moreThanSum,
+      albumForHits,
+    },
   });
 });
 
@@ -2269,6 +2757,68 @@ app.put('/api/releases/:id/note', requireAuth, async (req, res) => {
   res.json({ releaseId, note, updatedAt: now });
 });
 
+app.get('/api/artists/:id/note', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const userId = req.user!.id;
+  const artistId = Number(req.params.id);
+  if (!Number.isInteger(artistId) || artistId <= 0) {
+    res.status(400).json({ error: 'Некоректний ID виконавця.' });
+    return;
+  }
+  const exists = await db.get(
+    'SELECT 1 FROM user_artists WHERE user_id = ? AND artist_id = ?',
+    [userId, artistId]
+  );
+  if (!exists) {
+    res.status(404).json({ error: 'Виконавця не знайдено у вашій бібліотеці.' });
+    return;
+  }
+  const row = await db.get<{ note_enc: string; updated_at: string }>(
+    'SELECT note_enc, updated_at FROM artist_notes WHERE user_id = ? AND artist_id = ?',
+    [userId, artistId]
+  );
+  res.json({
+    artistId,
+    note: row ? decryptText(row.note_enc) : '',
+    updatedAt: row?.updated_at ?? null,
+  });
+});
+
+app.put('/api/artists/:id/note', requireAuth, async (req, res) => {
+  const db = await getDb();
+  const userId = req.user!.id;
+  const artistId = Number(req.params.id);
+  if (!Number.isInteger(artistId) || artistId <= 0) {
+    res.status(400).json({ error: 'Некоректний ID виконавця.' });
+    return;
+  }
+  const note = typeof req.body?.note === 'string' ? req.body.note : '';
+  const exists = await db.get(
+    'SELECT 1 FROM user_artists WHERE user_id = ? AND artist_id = ?',
+    [userId, artistId]
+  );
+  if (!exists) {
+    res.status(404).json({ error: 'Виконавця не знайдено у вашій бібліотеці.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  if (note.trim() === '') {
+    await db.run('DELETE FROM artist_notes WHERE user_id = ? AND artist_id = ?', [
+      userId,
+      artistId,
+    ]);
+    res.json({ artistId, note: '', updatedAt: now });
+    return;
+  }
+  await db.run(
+    `INSERT INTO artist_notes (user_id, artist_id, note_enc, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, artist_id) DO UPDATE SET note_enc = excluded.note_enc, updated_at = excluded.updated_at`,
+    [userId, artistId, encryptText(note), now]
+  );
+  res.json({ artistId, note, updatedAt: now });
+});
+
 app.get('/api/settings', requireAuth, async (req, res) => {
   const db = await getDb();
   const userId = req.user!.id;
@@ -2391,10 +2941,21 @@ app.get('/api/export/userdata', requireAuth, async (req, res) => {
      WHERE n.user_id = ? AND n.target_type = 'release'`,
     [userId]
   );
+  const artistNotesRaw = await db.all<{
+    artist_slug: string;
+    note_enc: string;
+    updated_at: string;
+  }>(
+    `SELECT a.slug AS artist_slug, an.note_enc, an.updated_at
+     FROM artist_notes an
+     JOIN artists a ON a.id = an.artist_id
+     WHERE an.user_id = ?`,
+    [userId]
+  );
 
   res.json({
     exported_at: new Date().toISOString(),
-    version: 5,
+    version: 6,
     songRatings,
     releaseRatings,
     releaseBestTracks,
@@ -2409,6 +2970,11 @@ app.get('/api/export/userdata', requireAuth, async (req, res) => {
       artist_slug: n.artist_slug,
       slug: n.slug,
       content: decryptText(n.content_enc),
+      updated_at: n.updated_at,
+    })),
+    artistNotes: artistNotesRaw.map((n) => ({
+      artist_slug: n.artist_slug,
+      content: decryptText(n.note_enc),
       updated_at: n.updated_at,
     })),
   });
@@ -2519,6 +3085,20 @@ app.post('/api/import/userdata', requireAuth, async (req, res) => {
           `INSERT INTO notes (user_id, target_type, target_id, content_enc, updated_at) VALUES (?, 'release', ?, ?, ?)
            ON CONFLICT(user_id, target_type, target_id) DO UPDATE SET content_enc = excluded.content_enc, updated_at = excluded.updated_at`,
           [userId, r.id, encryptText(item.content), item.updated_at || new Date().toISOString()]
+        );
+        restoredNotes++;
+      }
+    }
+    for (const item of payload.artistNotes || []) {
+      if (!item?.artist_slug || typeof item.content !== 'string' || !item.content.trim()) continue;
+      const a = await db.get<{ id: number }>('SELECT id FROM artists WHERE slug = ?', [
+        item.artist_slug,
+      ]);
+      if (a) {
+        await db.run(
+          `INSERT INTO artist_notes (user_id, artist_id, note_enc, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT(user_id, artist_id) DO UPDATE SET note_enc = excluded.note_enc, updated_at = excluded.updated_at`,
+          [userId, a.id, encryptText(item.content), item.updated_at || new Date().toISOString()]
         );
         restoredNotes++;
       }

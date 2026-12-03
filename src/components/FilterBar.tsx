@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Search, RotateCcw, SlidersHorizontal, EyeOff } from 'lucide-react';
+import { Search, RotateCcw, SlidersHorizontal, EyeOff, Disc3 } from 'lucide-react';
 import { api } from '../api';
 import { usePreferences } from '../context/PreferencesContext';
 import { CATEGORY_LABELS, RELEASE_TYPE_I18N } from '../i18n/translations';
@@ -22,6 +22,8 @@ interface FilterBarProps {
   onReset: () => void;
   totalResults: number;
   mode: 'songs' | 'releases';
+  studioOnly?: boolean;
+  onToggleStudioOnly?: () => void;
 }
 
 export const DEFAULT_FILTERS: FilterState = {
@@ -45,6 +47,8 @@ export function FilterBar({
   onReset,
   totalResults,
   mode,
+  studioOnly,
+  onToggleStudioOnly,
 }: FilterBarProps) {
   const { lang, t } = usePreferences();
   const [userTags, setUserTags] = useState<UserTag[]>([]);
@@ -212,6 +216,22 @@ export function FilterBar({
             <EyeOff className="w-3.5 h-3.5 shrink-0" />
             <span className="leading-tight">{t.hideSecondary}</span>
           </button>
+
+          {onToggleStudioOnly && (
+            <button
+              type="button"
+              onClick={onToggleStudioOnly}
+              aria-pressed={Boolean(studioOnly)}
+              className={`min-h-8 py-1.5 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center sm:justify-start gap-1.5 transition-all w-full sm:w-auto cursor-pointer ${
+                studioOnly
+                  ? 'bg-[#5fb38e]/20 text-[#7cc9a7] border-[#5fb38e]/50'
+                  : 'bg-[#0b0c10] text-[#9ca3af] border-white/10 hover:text-[#f3efe6]'
+              }`}
+            >
+              <Disc3 className="w-3.5 h-3.5 shrink-0" />
+              <span className="leading-tight">{t.studioOnlyToggle}</span>
+            </button>
+          )}
 
           <select
             aria-label="Release type"
