@@ -3,8 +3,10 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, Layers, List, Loader2, Music2, Swords } from 'lucide-react';
 import { api } from '../api';
 import { TrackDuelModal } from '../components/TrackDuelModal';
+import { Tooltip } from '../components/Tooltip';
 import { useArtist } from '../context/ArtistContext';
 import { usePreferences } from '../context/PreferencesContext';
+import { MIN_DUEL_SONGS } from '../utils/duelSort';
 import {
   CATEGORIES,
   type Category,
@@ -61,7 +63,12 @@ export function SongsPage() {
   const [embedMode, setEmbedModeState] = useState<EmbedLoadMode>(getEmbedLoadMode);
   const [dragSongId, setDragSongId] = useState<number | null>(null);
   const [dragOverSongId, setDragOverSongId] = useState<number | null>(null);
-  const [duelOpen, setDuelOpen] = useState(false);
+  const [duelConfig, setDuelConfig] = useState<{
+    title: string;
+    songs: Song[];
+    mode: 'rate' | 'reorder';
+    lockedRating?: number;
+  } | null>(null);
 
   const [filters, setFilters] = useState<FilterState>(() => {
     const catParam = searchParams.get('category');
@@ -202,14 +209,20 @@ export function SongsPage() {
             <span>{t.onboardingQuickRateCta}</span>
           </button>
 
-          {songs.length >= 4 && (
+          {songs.length >= MIN_DUEL_SONGS && (
             <button
               type="button"
-              onClick={() => setDuelOpen(true)}
+              onClick={() =>
+                setDuelConfig({
+                  title: selectedArtist ? selectedArtist.name : t.allLibrarySongs,
+                  songs,
+                  mode: 'rate',
+                })
+              }
               className="h-8 px-2.5 rounded-lg bg-[#d95d4e]/15 hover:bg-[#d95d4e]/25 border border-[#d95d4e]/40 text-[#f3efe6] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Swords className="w-3.5 h-3.5 shrink-0 text-[#e09f5a]" />
-              <span>{lang === 'uk' ? 'Дуель треків' : 'Track Duel'}</span>
+              <span>{t.duelBtn}</span>
             </button>
           )}
 
@@ -497,36 +510,86 @@ export function SongsPage() {
 
               {activeBuckets.map((bucket) => {
                 const isCollapsed = collapsedBuckets.has(bucket.key);
+                const byExactRating = new Map<number, Song[]>();
+                for (const { song } of bucket.items) {
+                  if (song.rating === null || song.rating === undefined) continue;
+                  const list = byExactRating.get(song.rating);
+                  if (list) list.push(song);
+                  else byExactRating.set(song.rating, [song]);
+                }
+                const duelableGroups = Array.from(byExactRating.entries())
+                  .filter(([, groupSongs]) => groupSongs.length >= MIN_DUEL_SONGS)
+                  .sort((a, b) => b[0] - a[0])
+                  .map(([rating, groupSongs]) => ({ rating, songs: groupSongs }));
+                const isSingleExactBucket =
+                  duelableGroups.length === 1 &&
+                  duelableGroups[0].songs.length === bucket.items.length;
+
                 return (
                   <section
                     key={bucket.key}
                     id={`score-bucket-${bucket.key}`}
                     className="rounded-2xl bg-[#13151c]/60 border border-white/[0.07] overflow-hidden scroll-mt-24"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCollapsedBuckets((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(bucket.key)) next.delete(bucket.key);
-                          else next.add(bucket.key);
-                          return next;
-                        });
-                      }}
-                      className="w-full px-4 py-2.5 flex items-center justify-between gap-2 bg-[#13151c] hover:bg-white/[0.04] transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2">
+                    <div className="w-full px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#13151c]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCollapsedBuckets((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(bucket.key)) next.delete(bucket.key);
+                            else next.add(bucket.key);
+                            return next;
+                          });
+                        }}
+                        className="flex items-center gap-2 hover:opacity-90 transition-opacity cursor-pointer"
+                      >
                         {isCollapsed ? (
                           <ChevronRight className="w-4 h-4 text-[#9ca3af]" />
                         ) : (
                           <ChevronDown className="w-4 h-4 text-[#e09f5a]" />
                         )}
-                        <span className="font-mono-num text-sm font-bold text-[#f3efe6]">{bucket.label}</span>
+                        <span className="font-mono-num text-sm font-bold text-[#f3efe6]">
+                          {bucket.label}
+                        </span>
                         <span className="text-xs font-mono-num px-2 py-0.5 rounded-full bg-white/[0.06] text-[#9ca3af]">
                           {bucket.items.length}
                         </span>
-                      </div>
-                    </button>
+                      </button>
+
+                      {duelableGroups.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {duelableGroups.map((group) => (
+                            <Tooltip
+                              key={group.rating}
+                              content={t.duelBucketTooltip}
+                              position="top"
+                              align="end"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDuelConfig({
+                                    title: `${group.rating}`,
+                                    songs: group.songs,
+                                    mode: 'reorder',
+                                    lockedRating: group.rating,
+                                  })
+                                }
+                                className="h-7 px-2.5 rounded-lg bg-[#d95d4e]/15 hover:bg-[#d95d4e]/25 border border-[#d95d4e]/35 text-[#f3efe6] text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <Swords className="w-3.5 h-3.5 text-[#e09f5a] shrink-0" />
+                                <span>
+                                  {isSingleExactBucket
+                                    ? t.duelShortBtn
+                                    : `${t.duelShortBtn} ${group.rating}`}
+                                </span>
+                              </button>
+                            </Tooltip>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     {!isCollapsed && (
                       <div className={`p-2 sm:p-3 ${density === 'compact' ? 'space-y-1.5' : 'space-y-3'}`}>
                         {bucket.items.map(({ song, globalIdx }) => renderRow(song, globalIdx))}
@@ -588,11 +651,13 @@ export function SongsPage() {
         </div>
       )}
 
-      {duelOpen && songs.length >= 4 && (
+      {duelConfig && duelConfig.songs.length >= MIN_DUEL_SONGS && (
         <TrackDuelModal
-          title={selectedArtist ? selectedArtist.name : lang === 'uk' ? 'Усі пісні' : 'All Songs'}
-          songs={songs.slice(0, 25)}
-          onClose={() => setDuelOpen(false)}
+          title={duelConfig.title}
+          songs={duelConfig.songs}
+          mode={duelConfig.mode}
+          lockedRating={duelConfig.lockedRating}
+          onClose={() => setDuelConfig(null)}
           onApplied={() => {
             void fetchSongs(filters, selectedArtistId, standaloneOnly);
             void refreshArtists();

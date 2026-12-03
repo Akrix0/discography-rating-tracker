@@ -25,6 +25,7 @@ import { CATEGORY_META, type ReleaseDetail } from '../types';
 import { AlbumRatingWizardModal } from '../components/AlbumRatingWizardModal';
 import { RatingControl } from '../components/RatingControl';
 import { TrackDuelModal } from '../components/TrackDuelModal';
+import { MIN_DUEL_SONGS } from '../utils/duelSort';
 import {
   SongRow,
   getSavedSongDensity,
@@ -310,14 +311,14 @@ export function ReleaseDetailPage() {
                     <span>{lang === 'uk' ? 'Оцінити покроково' : 'Rate step-by-step'}</span>
                   </button>
                 )}
-                {release.tracks.length >= 4 && (
+                {release.tracks.length >= MIN_DUEL_SONGS && (
                   <button
                     type="button"
                     onClick={() => setDuelOpen(true)}
                     className={`${btnSecondary} w-full sm:w-auto px-4 py-2 text-xs sm:text-sm cursor-pointer`}
                   >
                     <Swords className="w-4 h-4 text-[#e09f5a]" />
-                    <span>{lang === 'uk' ? 'Дуель треків' : 'Track Duel'}</span>
+                    <span>{t.duelBtn}</span>
                   </button>
                 )}
                 {release.spotify_url && (
@@ -535,10 +536,12 @@ export function ReleaseDetailPage() {
         />
       )}
 
-      {duelOpen && (
+      {duelOpen && release.tracks.length >= MIN_DUEL_SONGS && (
         <TrackDuelModal
           title={release.title}
           songs={release.tracks}
+          mode="rate"
+          autoStartIfSmall={release.tracks.length <= 20}
           onClose={() => setDuelOpen(false)}
           onApplied={() => {
             void loadRelease();

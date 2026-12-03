@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Disc3,
   HeartHandshake,
-  Lock,
   Music2,
   Sliders,
   Sparkles,
@@ -38,7 +37,7 @@ export function LandingPage() {
           {
             icon: Sliders,
             title: 'Оцінки 0–100, критерії та історія',
-            desc: 'Ведіть детальну шкалу, критерії звучання, теги, історію змін і зашифровані нотатки.',
+            desc: 'Ведіть детальну шкалу, критерії звучання, теги, історію змін і особисті нотатки.',
           },
           {
             icon: Swords,
@@ -60,7 +59,7 @@ export function LandingPage() {
           {
             icon: Sliders,
             title: '0–100 Scores, Criteria & History',
-            desc: 'Track granular ratings, sub-criteria, micro-tags, change history, and encrypted notes.',
+            desc: 'Track granular ratings, sub-criteria, micro-tags, change history, and personal notes.',
           },
           {
             icon: Swords,
@@ -114,8 +113,8 @@ export function LandingPage() {
 
             <p className="text-sm sm:text-base text-[#9ca3af] leading-relaxed">
               {lang === 'uk'
-                ? 'Збирай повні каталоги виконавців, веди незалежні оцінки пісень і альбомів за шкалою 0–100, порівнюй смаки з друзями та зберігай приватні зашифровані нотатки.'
-                : 'Collect complete artist catalogs, keep independent 0–100 scores for songs and albums, compare tastes with friends, and store encrypted personal notes.'}
+                ? 'Збирай повні каталоги виконавців, веди незалежні оцінки пісень і альбомів за шкалою 0–100, порівнюй смаки з друзями та зберігай особисті нотатки.'
+                : 'Collect complete artist catalogs, keep independent 0–100 scores for songs and albums, compare tastes with friends, and keep personal notes.'}
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 pt-1">
@@ -126,14 +125,6 @@ export function LandingPage() {
                 <span>{lang === 'uk' ? 'Створити профіль / Увійти' : 'Get Started / Sign In'}</span>
                 <ArrowRight className="w-4 h-4" />
               </Link>
-              <div className="inline-flex items-center gap-1.5 text-xs text-[#9ca3af]">
-                <Lock className="w-3.5 h-3.5 text-[#5fb38e]" />
-                <span>
-                  {lang === 'uk'
-                    ? 'Нотатки шифруються AES-256-GCM · Гнучка приватність'
-                    : 'AES-256-GCM encrypted notes · Granular privacy'}
-                </span>
-              </div>
             </div>
           </div>
 

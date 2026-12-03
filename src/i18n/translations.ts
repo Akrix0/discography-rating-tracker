@@ -590,6 +590,58 @@ export const UI_TEXT = {
     adminAddedArtistVerb: 'додав(-ла) виконавця',
     adminFollowedVerb: 'підписався(-лась) на',
     adminVisitedVerb: 'відвідав(-ла)',
+
+    // Track Duel (Interactive Merge Sort)
+    duelBtn: 'Дуель треків',
+    duelShortBtn: 'Дуель',
+    duelBucketTooltip: 'Відсортувати групу дуеллю',
+    duelModalTitle: (title: string) => `Дуель треків: ${title}`,
+    duelAlgoTooltip:
+      'Турнірне злиття: спершу порівнюються пари треків, далі групи по 4, 8, 16 тощо. Кожна пара зустрічається щонайбільше один раз, а нічиї об’єднують треки на одній позиції.',
+    duelSetupTitle: 'Налаштування турніру',
+    duelSetupPoolSummary: (selected: number, total: number) =>
+      selected < total
+        ? `Обрано ${selected} з ${total} треків`
+        : `У пулі ${total} треків`,
+    duelSetupEstComparisons: (est: number, stages: number) =>
+      `Орієнтовно ~${est} порівнянь · ${stages} етапів`,
+    duelSetupSizeLabel: 'Розмір вибірки',
+    duelSetupAllOption: (n: number) => `Усі (${n})`,
+    duelSetupCustomLabel: 'Свій ліміт',
+    duelSetupSamplingLabel: 'Спосіб відбору',
+    duelSetupSampleRandom: 'Випадкові',
+    duelSetupSampleTop: 'Перші зі списку',
+    duelSetupReorderNote: (rating: number) =>
+      `Режим сортування групи ${rating}: оцінки треків не зміняться, оновиться лише їхній порядок.`,
+    duelStartBtn: 'Почати дуель',
+    duelStageLabel: (stage: number, totalStages: number, groupSize: number) => {
+      const phase =
+        groupSize <= 2
+          ? 'Попарні дуелі'
+          : groupSize === 4
+            ? 'Злиття четвірок'
+            : groupSize === 8
+              ? 'Злиття вісімок'
+              : `Злиття груп по ${groupSize}`;
+      return `Етап ${stage}/${totalStages} · ${phase}`;
+    },
+    duelProgressStats: (done: number, est: number, count: number) =>
+      `Порівнянь: ${done} / ~${est} · ${count} треків`,
+    duelDraftSubtitle: 'Чернетка результатів (нічого ще не збережено)',
+    duelDraftReorderSubtitle: (rating: number) =>
+      `Новий порядок для групи ${rating} (ще не збережено)`,
+    duelPickTrack: 'Обрати цей трек',
+    duelTieBtn: '↓ Нічия',
+    duelTieGroupBadge: (extra: number) => `+${extra} у нічиїй`,
+    duelUndoBtn: 'Назад',
+    duelKeysHint: '← лівий · → правий · ↓ нічия · Backspace назад',
+    duelScoreRangeLabel: 'Діапазон балів для чернетки:',
+    duelManualOrderHint: 'За потреби підправте порядок вручну кнопками ↑ / ↓',
+    duelTiedBadge: 'нічия',
+    duelCancelBtn: 'Скасувати',
+    duelApplyScoresBtn: 'Застосувати оцінки',
+    duelApplyOrderBtn: 'Застосувати порядок',
+    duelRestartSetupBtn: 'Змінити пул',
   },
 
   en: {
@@ -1132,5 +1184,53 @@ export const UI_TEXT = {
     adminAddedArtistVerb: 'added artist',
     adminFollowedVerb: 'followed',
     adminVisitedVerb: 'visited',
+
+    // Track Duel (Interactive Merge Sort)
+    duelBtn: 'Track Duel',
+    duelShortBtn: 'Duel',
+    duelBucketTooltip: 'Sort this group with a duel',
+    duelModalTitle: (title: string) => `Track Duel: ${title}`,
+    duelAlgoTooltip:
+      'Tournament merge sort: tracks first compete in pairs, then merge into groups of 4, 8, 16, etc. Each pair is compared at most once, and ties group tracks at the same rank.',
+    duelSetupTitle: 'Tournament Setup',
+    duelSetupPoolSummary: (selected: number, total: number) =>
+      selected < total
+        ? `Selected ${selected} of ${total} tracks`
+        : `${total} tracks in pool`,
+    duelSetupEstComparisons: (est: number, stages: number) =>
+      `Approx. ~${est} comparisons · ${stages} stages`,
+    duelSetupSizeLabel: 'Pool size',
+    duelSetupAllOption: (n: number) => `All (${n})`,
+    duelSetupCustomLabel: 'Custom limit',
+    duelSetupSamplingLabel: 'Sampling method',
+    duelSetupSampleRandom: 'Random sample',
+    duelSetupSampleTop: 'Top of list',
+    duelSetupReorderNote: (rating: number) =>
+      `Group ${rating} reorder mode: track scores stay unchanged, only their order updates.`,
+    duelStartBtn: 'Start Duel',
+    duelStageLabel: (stage: number, totalStages: number, groupSize: number) => {
+      const phase =
+        groupSize <= 2
+          ? 'Pairwise duels'
+          : `Merging groups of ${groupSize}`;
+      return `Stage ${stage}/${totalStages} · ${phase}`;
+    },
+    duelProgressStats: (done: number, est: number, count: number) =>
+      `Comparisons: ${done} / ~${est} · ${count} tracks`,
+    duelDraftSubtitle: 'Draft results (nothing saved yet)',
+    duelDraftReorderSubtitle: (rating: number) =>
+      `New order for group ${rating} (not saved yet)`,
+    duelPickTrack: 'Pick this track',
+    duelTieBtn: '↓ Tie',
+    duelTieGroupBadge: (extra: number) => `+${extra} tied`,
+    duelUndoBtn: 'Undo',
+    duelKeysHint: '← left · → right · ↓ tie · Backspace undo',
+    duelScoreRangeLabel: 'Score range for draft:',
+    duelManualOrderHint: 'Fine-tune the order manually with ↑ / ↓ if needed',
+    duelTiedBadge: 'tie',
+    duelCancelBtn: 'Cancel',
+    duelApplyScoresBtn: 'Apply scores',
+    duelApplyOrderBtn: 'Apply order',
+    duelRestartSetupBtn: 'Change pool',
   },
 } as const;
