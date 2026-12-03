@@ -1008,7 +1008,7 @@ function AccountSecuritySection() {
     setTgBusy(true);
     setTgErr(null);
     try {
-      const res = await api.startTelegramLink();
+      const res = await api.startTelegramLink(lang);
       setTgDeepLink(res.deepLink);
       window.open(res.deepLink, '_blank', 'noopener,noreferrer');
     } catch (err) {

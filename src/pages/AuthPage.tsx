@@ -44,7 +44,7 @@ function GoogleLogoIcon() {
 
 export function AuthPage() {
   const { login, register } = useAuth();
-  const { t } = usePreferences();
+  const { t, lang } = usePreferences();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialResetToken = searchParams.get('resetToken') || '';
@@ -117,7 +117,7 @@ export function AuthPage() {
       } else if (mode === 'register') {
         await register(email, password, displayName);
       } else if (forgotStep === 'email') {
-        await api.forgotPassword(email);
+        await api.forgotPassword(email, lang);
         setForgotStep('confirm');
         setPassword('');
         setSuccessMsg(t.authTelegramCodeSentMsg);

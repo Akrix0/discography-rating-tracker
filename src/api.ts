@@ -87,17 +87,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ email, password, displayName }),
     }),
-  startTelegramLink: () =>
+  startTelegramLink: (lang?: 'uk' | 'en') =>
     request<{ deepLink: string; botUsername: string; expiresInSec: number }>(
       '/api/auth/telegram/link-start',
-      { method: 'POST' }
+      { method: 'POST', body: JSON.stringify({ lang }) }
     ),
   unlinkTelegram: () =>
     request<{ ok: boolean }>('/api/auth/telegram/unlink', { method: 'DELETE' }),
-  forgotPassword: (email: string) =>
+  forgotPassword: (email: string, lang?: 'uk' | 'en') =>
     request<{ ok: boolean }>('/api/auth/forgot-password', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, lang }),
     }),
   confirmPasswordReset: (payload: {
     email?: string;

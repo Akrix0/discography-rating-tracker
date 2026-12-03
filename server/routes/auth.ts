@@ -56,6 +56,41 @@ function getTelegramConfig() {
   };
 }
 
+function normalizeBotLang(raw: unknown): 'uk' | 'en' {
+  return String(raw || '').toLowerCase().startsWith('en') ? 'en' : 'uk';
+}
+
+function escapeTelegramHtml(raw: string): string {
+  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+const TG_MESSAGES = {
+  uk: {
+    welcome:
+      '<b>Discography &amp; Rating Tracker</b>\n\nЩоб прив’язати Telegram до свого акаунту, відкрийте <b>Налаштування → Безпека</b> на сайті та натисніть <b>«Підключити Telegram»</b>.',
+    invalidToken:
+      'Посилання для прив’язки недійсне або його термін дії минув.\n\nПоверніться в <b>Налаштування</b> на сайті та згенеруйте нове посилання.',
+    alreadyLinked:
+      'Цей Telegram уже прив’язано до іншого акаунту.\n\nСпочатку відв’яжіть його в Налаштуваннях того акаунту.',
+    linkedSuccess: (name: string) =>
+      `<b>Telegram успішно підключено!</b>\n\nАкаунт: <b>${escapeTelegramHtml(name)}</b>\nТепер ви зможете автоматично отримувати одноразові коди для відновлення пароля прямо в цей чат.`,
+    resetCode: (name: string, code: string) =>
+      `<b>Відновлення пароля</b>\n\nАкаунт: <b>${escapeTelegramHtml(name)}</b>\nВаш код (натисніть, щоб скопіювати): <code>${code}</code>\n\nКод дійсний <b>15 хвилин</b>. Якщо ви не надсилали запит — просто проігноруйте це повідомлення.`,
+  },
+  en: {
+    welcome:
+      '<b>Discography &amp; Rating Tracker</b>\n\nTo link Telegram to your account, open <b>Settings → Security</b> on the website and click <b>"Connect Telegram"</b>.',
+    invalidToken:
+      'This link token is invalid or has expired.\n\nGo back to <b>Settings</b> on the website and generate a new link.',
+    alreadyLinked:
+      'This Telegram account is already linked to another profile.\n\nUnlink it in that account’s Settings first.',
+    linkedSuccess: (name: string) =>
+      `<b>Telegram connected!</b>\n\nAccount: <b>${escapeTelegramHtml(name)}</b>\nYou will now receive one-time password reset codes directly in this chat.`,
+    resetCode: (name: string, code: string) =>
+      `<b>Password Reset</b>\n\nAccount: <b>${escapeTelegramHtml(name)}</b>\nYour code (tap to copy): <code>${code}</code>\n\nValid for <b>15 minutes</b>. If you didn’t request this, you can safely ignore this message.`,
+  },
+} as const;
+
 async function sendTelegramMessage(chatId: string, text: string): Promise<boolean> {
   if (process.env.NODE_ENV === 'test') return true;
   const { botToken } = getTelegramConfig();
@@ -67,6 +102,8 @@ async function sendTelegramMessage(chatId: string, text: string): Promise<boolea
       body: JSON.stringify({
         chat_id: chatId,
         text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
       }),
     });
     return res.ok;
@@ -78,17 +115,28 @@ async function sendTelegramMessage(chatId: string, text: string): Promise<boolea
 async function handleTelegramUpdate(db: Db, update: Record<string, unknown> | null | undefined) {
   const msg = update?.message as Record<string, unknown> | undefined;
   const chat = msg?.chat as Record<string, unknown> | undefined;
+  const from = msg?.from as Record<string, unknown> | undefined;
   const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
   const chatId = chat?.id !== undefined && chat?.id !== null ? String(chat.id) : '';
   if (!chatId || !text) return;
 
+  const fallbackLang: 'uk' | 'en' = String(from?.language_code || '')
+    .toLowerCase()
+    .startsWith('uk')
+    ? 'uk'
+    : 'en';
+
   const match = text.match(/^\/start(?:@\w+)?\s+link_([a-f0-9]+)$/i);
   if (!match) {
     if (text.startsWith('/start')) {
-      await sendTelegramMessage(
-        chatId,
-        'Щоб прив’язати Telegram до акаунту Discography & Rating Tracker, відкрийте Налаштування в застосунку та натисніть «Підключити Telegram».'
+      const linkedUser = await db.get<{ preferred_lang: string | null }>(
+        'SELECT preferred_lang FROM users WHERE telegram_chat_id = ? LIMIT 1',
+        [chatId]
       );
+      const lang = linkedUser?.preferred_lang
+        ? normalizeBotLang(linkedUser.preferred_lang)
+        : fallbackLang;
+      await sendTelegramMessage(chatId, TG_MESSAGES[lang].welcome);
     }
     return;
   }
@@ -104,12 +152,17 @@ async function handleTelegramUpdate(db: Db, update: Record<string, unknown> | nu
   );
 
   if (!tokenRow) {
-    await sendTelegramMessage(
-      chatId,
-      'Посилання для прив’язки недійсне або його термін дії минув. Згенеруйте нове в Налаштуваннях застосунку.'
-    );
+    await sendTelegramMessage(chatId, TG_MESSAGES[fallbackLang].invalidToken);
     return;
   }
+
+  const targetUser = await db.get<{ display_name: string; preferred_lang: string | null }>(
+    'SELECT display_name, preferred_lang FROM users WHERE id = ?',
+    [tokenRow.user_id]
+  );
+  const lang = targetUser?.preferred_lang
+    ? normalizeBotLang(targetUser.preferred_lang)
+    : fallbackLang;
 
   await db.run('DELETE FROM telegram_link_tokens WHERE token_hash = ?', [tokenHash]);
 
@@ -118,10 +171,7 @@ async function handleTelegramUpdate(db: Db, update: Record<string, unknown> | nu
     [chatId, tokenRow.user_id]
   );
   if (otherUser) {
-    await sendTelegramMessage(
-      chatId,
-      'Цей Telegram уже прив’язано до іншого акаунту. Спочатку відв’яжіть його в Налаштуваннях.'
-    );
+    await sendTelegramMessage(chatId, TG_MESSAGES[lang].alreadyLinked);
     return;
   }
 
@@ -132,7 +182,7 @@ async function handleTelegramUpdate(db: Db, update: Record<string, unknown> | nu
 
   await sendTelegramMessage(
     chatId,
-    'Telegram успішно підключено до вашого акаунту Discography & Rating Tracker! Тепер ви зможете автоматично отримувати коди для скидання пароля.'
+    TG_MESSAGES[lang].linkedSuccess(targetUser?.display_name || 'User')
   );
 }
 
@@ -480,6 +530,9 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
       return;
     }
     const userId = req.user!.id;
+    if (req.body?.lang === 'uk' || req.body?.lang === 'en') {
+      await db.run('UPDATE users SET preferred_lang = ? WHERE id = ?', [req.body.lang, userId]);
+    }
     const rawToken = generateSecureToken(24);
     const tokenHash = sha256Hex(rawToken);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
@@ -533,8 +586,9 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
         id: number;
         display_name: string;
         telegram_chat_id: string | null;
+        preferred_lang: string | null;
       }>(
-        `SELECT id, display_name, telegram_chat_id FROM users WHERE lower(email) = ? LIMIT 1`,
+        `SELECT id, display_name, telegram_chat_id, preferred_lang FROM users WHERE lower(email) = ? LIMIT 1`,
         [email]
       );
       if (userRow?.telegram_chat_id) {
@@ -550,9 +604,13 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
           `INSERT INTO password_reset_codes (user_id, code_hash, expires_at) VALUES (?, ?, ?)`,
           [userRow.id, codeHash, expiresAt]
         );
+        const lang =
+          req.body?.lang === 'uk' || req.body?.lang === 'en'
+            ? (req.body.lang as 'uk' | 'en')
+            : normalizeBotLang(userRow.preferred_lang);
         await sendTelegramMessage(
           String(userRow.telegram_chat_id),
-          `Код для скидання пароля (${userRow.display_name}): ${code}\nДійсний 15 хвилин. Якщо ви не надсилали запит — проігноруйте це повідомлення.`
+          TG_MESSAGES[lang].resetCode(userRow.display_name, code)
         );
       }
     }

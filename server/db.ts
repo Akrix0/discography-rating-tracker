@@ -625,6 +625,9 @@ async function createSchema(db: Db): Promise<void> {
   if (!colNames.has('telegram_chat_id')) {
     await db.exec('ALTER TABLE users ADD COLUMN telegram_chat_id TEXT;');
   }
+  if (!colNames.has('preferred_lang')) {
+    await db.exec("ALTER TABLE users ADD COLUMN preferred_lang TEXT NOT NULL DEFAULT 'uk';");
+  }
   await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_slug ON users(slug);');
   await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id);');
   await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_telegram_chat_id ON users(telegram_chat_id);');
