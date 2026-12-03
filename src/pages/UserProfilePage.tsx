@@ -761,8 +761,9 @@ export function UserProfilePage() {
               }`}
             >
               <Music2 className="w-3.5 h-3.5" />
-              <span>
-                {t.songsRatedTab} ({canViewRatings || canViewNotes ? data.ratedSongs.length : '🔒'})
+              <span className="inline-flex items-center gap-1">
+                {t.songsRatedTab} (
+                {canViewRatings || canViewNotes ? data.ratedSongs.length : <Lock className="w-3 h-3" />})
               </span>
             </button>
             <button
@@ -773,8 +774,9 @@ export function UserProfilePage() {
               }`}
             >
               <Disc3 className="w-3.5 h-3.5" />
-              <span>
-                {t.releasesRatedTab} ({canViewRatings || canViewNotes ? data.ratedReleases.length : '🔒'})
+              <span className="inline-flex items-center gap-1">
+                {t.releasesRatedTab} (
+                {canViewRatings || canViewNotes ? data.ratedReleases.length : <Lock className="w-3 h-3" />})
               </span>
             </button>
             <button
@@ -785,8 +787,8 @@ export function UserProfilePage() {
               }`}
             >
               <HeartHandshake className="w-3.5 h-3.5" />
-              <span>
-                {t.tabFriends} ({canViewConnections ? counts.friends : '🔒'})
+              <span className="inline-flex items-center gap-1">
+                {t.tabFriends} ({canViewConnections ? counts.friends : <Lock className="w-3 h-3" />})
               </span>
             </button>
             <button
@@ -797,8 +799,8 @@ export function UserProfilePage() {
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              <span>
-                {t.tabFollowers} ({canViewConnections ? counts.followers : '🔒'})
+              <span className="inline-flex items-center gap-1">
+                {t.tabFollowers} ({canViewConnections ? counts.followers : <Lock className="w-3 h-3" />})
               </span>
             </button>
             <button
@@ -809,8 +811,8 @@ export function UserProfilePage() {
               }`}
             >
               <UserPlus className="w-3.5 h-3.5" />
-              <span>
-                {t.tabFollowing} ({canViewConnections ? counts.following : '🔒'})
+              <span className="inline-flex items-center gap-1">
+                {t.tabFollowing} ({canViewConnections ? counts.following : <Lock className="w-3 h-3" />})
               </span>
             </button>
           </div>

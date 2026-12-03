@@ -11,6 +11,7 @@ import {
   generateSecureToken,
   hashIpForAnalytics,
   isStrictAdminRow,
+  sha256Hex,
   verifyAdminPanelPassword,
   verifyAdminUnlockCookieValue,
 } from '../services/security.ts';
@@ -741,6 +742,34 @@ export function createAdminRouter(getDbFn: () => Promise<Db>) {
       [status, new Date().toISOString(), reportId]
     );
     res.json({ ok: true, id: reportId, status });
+  });
+
+  router.post('/users/:id/reset-link', requireAdminUnlocked(getDbFn), async (req, res) => {
+    const db = await getDbFn();
+    const targetUserId = Number(req.params.id);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      res.status(400).json({ error: 'Некоректний ID користувача.' });
+      return;
+    }
+    const userRow = await db.get<{ id: number }>('SELECT id FROM users WHERE id = ?', [
+      targetUserId,
+    ]);
+    if (!userRow) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+    const rawToken = generateSecureToken(24);
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    await db.run(
+      `INSERT INTO password_reset_codes (user_id, code_hash, expires_at) VALUES (?, ?, ?)`,
+      [targetUserId, tokenHash, expiresAt]
+    );
+    res.json({
+      resetPath: `/login?resetToken=${rawToken}`,
+      resetToken: rawToken,
+      expiresAt,
+    });
   });
 
   return router;

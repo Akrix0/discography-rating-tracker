@@ -493,6 +493,23 @@ async function createSchema(db: Db): Promise<void> {
       sort_order INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (user_id, badge_key)
     );
+
+    CREATE TABLE IF NOT EXISTS telegram_link_tokens (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS password_reset_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_password_reset_codes_user
+      ON password_reset_codes(user_id, created_at DESC);
   `);
 
   // Migrate existing notifications table to include Stage 2/3 types and metadata_json
@@ -602,7 +619,15 @@ async function createSchema(db: Db): Promise<void> {
   if (!colNames.has('show_badges')) {
     await db.exec('ALTER TABLE users ADD COLUMN show_badges INTEGER NOT NULL DEFAULT 1;');
   }
+  if (!colNames.has('google_id')) {
+    await db.exec('ALTER TABLE users ADD COLUMN google_id TEXT;');
+  }
+  if (!colNames.has('telegram_chat_id')) {
+    await db.exec('ALTER TABLE users ADD COLUMN telegram_chat_id TEXT;');
+  }
   await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_slug ON users(slug);');
+  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id);');
+  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_telegram_chat_id ON users(telegram_chat_id);');
 
   const srCols = await db.all<{ name: string }>('PRAGMA table_info(song_ratings)');
   const srColNames = new Set(srCols.map((c) => c.name));

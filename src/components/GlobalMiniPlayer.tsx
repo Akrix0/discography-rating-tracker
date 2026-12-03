@@ -331,9 +331,10 @@ export function GlobalMiniPlayer() {
                   <button
                     type="button"
                     onClick={() => setQueueOpen(false)}
-                    className="text-xs text-[#9ca3af] hover:text-[#f3efe6] px-1"
+                    aria-label={t.close}
+                    className="text-xs text-[#9ca3af] hover:text-[#f3efe6] px-1 inline-flex items-center"
                   >
-                    ✕
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>

@@ -12,6 +12,9 @@ export interface UserDTO {
   connectionsVisibility: VisibilityMode;
   createdAt: string;
   isAdmin: boolean;
+  hasPassword?: boolean;
+  googleLinked?: boolean;
+  telegramLinked?: boolean;
 }
 
 export const CATEGORIES = [

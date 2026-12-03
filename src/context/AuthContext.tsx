@@ -12,8 +12,6 @@ import type { AuthUser } from '../types';
 interface AuthContextValue {
   user: AuthUser | null;
   loadingAuth: boolean;
-  pendingRecoveryCodes: string[] | null;
-  dismissRecoveryCodes: () => void;
   refreshMe: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, displayName: string) => Promise<void>;
@@ -25,7 +23,6 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
-  const [pendingRecoveryCodes, setPendingRecoveryCodes] = useState<string[] | null>(null);
 
   const refreshMe = useCallback(async () => {
     try {
@@ -49,17 +46,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const register = useCallback(async (email: string, password: string, displayName: string) => {
     const res = await api.register(email, password, displayName);
-    setPendingRecoveryCodes(res.recoveryCodes || null);
     setUser(res.user);
-  }, []);
-
-  const dismissRecoveryCodes = useCallback(() => {
-    setPendingRecoveryCodes(null);
   }, []);
 
   const logout = useCallback(async () => {
     await api.logout();
-    setPendingRecoveryCodes(null);
     setUser(null);
   }, []);
 
@@ -68,8 +59,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         loadingAuth,
-        pendingRecoveryCodes,
-        dismissRecoveryCodes,
         refreshMe,
         login,
         register,

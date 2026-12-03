@@ -9,7 +9,11 @@ import helmet from 'helmet';
 import { getDb, getUserSetting, ROOT_DIR, setUserSetting, type Db } from './db.ts';
 import { importCatalogData } from './importer.ts';
 import { createAdminRouter, createPresenceRouter } from './routes/admin.ts';
-import { attachUserMiddleware, createAuthRouter, requireAuth } from './routes/auth.ts';
+import {
+  attachUserMiddleware,
+  createAuthRouter,
+  requireAuth,
+} from './routes/auth.ts';
 import { createMessagesRouter } from './routes/messages.ts';
 import { createMediaRouter } from './routes/media.ts';
 import { createPlayerRouter } from './routes/player.ts';

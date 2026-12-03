@@ -11,7 +11,6 @@ import { AddArtistModal } from './components/AddArtistModal';
 import { PreferencesToggle } from './components/PreferencesToggle';
 import { QuickRateTrackModal } from './components/QuickRateTrackModal';
 import { PresenceTracker } from './components/PresenceTracker';
-import { RecoveryCodesModal } from './components/RecoveryCodesModal';
 import { VinylStackEmblem } from './components/VinylStackEmblem';
 import { ArtistsHubPage } from './pages/ArtistsHubPage';
 import { ArtistDashboardPage } from './pages/ArtistDashboardPage';
@@ -30,7 +29,7 @@ import { SearchPage } from './pages/SearchPage';
 import { MessagesPage } from './pages/MessagesPage';
 
 function AppRoutes() {
-  const { user, loadingAuth, pendingRecoveryCodes, dismissRecoveryCodes } = useAuth();
+  const { user, loadingAuth } = useAuth();
   const { t, lang } = usePreferences();
 
   if (loadingAuth) {
@@ -122,9 +121,6 @@ function AppRoutes() {
             </footer>
 
             <GlobalMiniPlayer />
-            {pendingRecoveryCodes && pendingRecoveryCodes.length > 0 && (
-              <RecoveryCodesModal codes={pendingRecoveryCodes} onClose={dismissRecoveryCodes} />
-            )}
           </div>
         </ArtistProvider>
       </PlayerProvider>

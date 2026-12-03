@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   Download,
   Upload,
@@ -11,14 +11,29 @@ import {
   Shield,
   Trash2,
   UserCheck,
+  Send,
+  Unlink,
+  RefreshCw,
+  Globe,
+  Users,
+  Lock,
+  Eye,
+  MessageSquare,
+  ChevronDown,
+  ChevronUp,
+  Check,
 } from 'lucide-react';
 import { api } from '../api';
-import { RecoveryCodesModal } from '../components/RecoveryCodesModal';
 import { useArtist } from '../context/ArtistContext';
 import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { usePreferences } from '../context/PreferencesContext';
-import type { BlockedUserItem } from '../types';
+import type {
+  BlockedUserItem,
+  PrivacySettings,
+  PublicUserCard,
+  VisibilityMode,
+} from '../types';
 
 const SAMPLE_CSV = `release_title,release_category,release_type,release_date,release_spotify_url,song_title,version_tag,duration_ms,song_spotify_url
 Demo Single,Singles,single,2026-01-01,,New Bonus Song,,195000,`;
@@ -49,7 +64,16 @@ export function SettingsDataPage() {
   const { user, refreshMe } = useAuth();
   const { spotifyStatus, refreshSpotifyStatus } = usePlayer();
   const { t, lang } = usePreferences();
+  const location = useLocation();
   const [disconnectingOauth, setDisconnectingOauth] = useState(false);
+
+  useEffect(() => {
+    if (location.hash === '#privacy') {
+      window.setTimeout(() => {
+        document.getElementById('privacy')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  }, [location.hash]);
   const [targetArtistId, setTargetArtistId] = useState<number>(
     selectedArtistId || artists[0]?.id || 1
   );
@@ -330,6 +354,8 @@ export function SettingsDataPage() {
           </div>
         )}
       </section>
+
+      <PrivacySettingsSection />
 
       {/* Optional Spotify Web API Keys */}
       <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
@@ -621,19 +647,346 @@ export function SettingsDataPage() {
   );
 }
 
+function PrivacySettingsSection() {
+  const { refreshMe } = useAuth();
+  const { t, lang } = usePreferences();
+
+  const [privacy, setPrivacy] = useState<PrivacySettings>({
+    ratingsVisibility: 'everyone',
+    notesVisibility: 'nobody',
+    connectionsVisibility: 'everyone',
+    selectedRatingsFriendIds: [],
+    selectedNotesFriendIds: [],
+    selectedConnectionsFriendIds: [],
+  });
+  const [friends, setFriends] = useState<PublicUserCard[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [fineTuneOpen, setFineTuneOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getSocialOverview()
+      .then((res) => {
+        if (!active) return;
+        setPrivacy(res.privacy);
+        setFriends(res.friends || []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const persistPrivacy = async (next: PrivacySettings) => {
+    setPrivacy(next);
+    setSaving(true);
+    try {
+      const res = await api.updatePrivacy(next);
+      setPrivacy(res.privacy);
+      await refreshMe();
+      setSavedNotice(true);
+      window.setTimeout(() => setSavedNotice(false), 2200);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const applyPreset = (preset: 'open' | 'friends' | 'private') => {
+    const next: PrivacySettings =
+      preset === 'open'
+        ? {
+            ...privacy,
+            ratingsVisibility: 'everyone',
+            notesVisibility: 'nobody',
+            connectionsVisibility: 'everyone',
+          }
+        : preset === 'friends'
+          ? {
+              ...privacy,
+              ratingsVisibility: 'friends',
+              notesVisibility: 'nobody',
+              connectionsVisibility: 'friends',
+            }
+          : {
+              ...privacy,
+              ratingsVisibility: 'nobody',
+              notesVisibility: 'nobody',
+              connectionsVisibility: 'nobody',
+            };
+    void persistPrivacy(next);
+  };
+
+  const activePreset =
+    privacy.ratingsVisibility === 'everyone' &&
+    privacy.notesVisibility === 'nobody' &&
+    privacy.connectionsVisibility === 'everyone'
+      ? 'open'
+      : privacy.ratingsVisibility === 'friends' &&
+          privacy.notesVisibility === 'nobody' &&
+          privacy.connectionsVisibility === 'friends'
+        ? 'friends'
+        : privacy.ratingsVisibility === 'nobody' &&
+            privacy.notesVisibility === 'nobody' &&
+            privacy.connectionsVisibility === 'nobody'
+          ? 'private'
+          : null;
+
+  const modeLabel = (m: VisibilityMode) =>
+    m === 'everyone'
+      ? t.visEveryone
+      : m === 'friends'
+        ? t.visFriends
+        : m === 'selected'
+          ? t.visSelected
+          : t.visNobody;
+
+  const visibilityOptions: { key: VisibilityMode; label: string }[] = [
+    { key: 'everyone', label: t.visEveryone },
+    { key: 'friends', label: t.visFriends },
+    { key: 'selected', label: t.visSelected },
+    { key: 'nobody', label: t.visNobody },
+  ];
+
+  const toggleFriendSelection = (
+    scope: 'ratings' | 'notes' | 'connections',
+    friendId: number
+  ) => {
+    const key =
+      scope === 'ratings'
+        ? 'selectedRatingsFriendIds'
+        : scope === 'notes'
+          ? 'selectedNotesFriendIds'
+          : 'selectedConnectionsFriendIds';
+    const exists = privacy[key].includes(friendId);
+    const next: PrivacySettings = {
+      ...privacy,
+      [key]: exists ? privacy[key].filter((id) => id !== friendId) : [...privacy[key], friendId],
+    };
+    void persistPrivacy(next);
+  };
+
+  return (
+    <section
+      id="privacy"
+      className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4 scroll-mt-24"
+    >
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Lock className="w-5 h-5 text-[#5fb38e] shrink-0" />
+          <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
+            {t.privacyTitle}
+          </h2>
+        </div>
+        {(saving || savedNotice) && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#5fb38e]/15 border border-[#5fb38e]/30 text-[11px] font-medium text-[#7cc9a7]">
+            {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+            <span>{t.privacyAutoSaved}</span>
+          </span>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="h-24 rounded-xl bg-[#0b0c10]/60 animate-pulse" />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {(
+              [
+                {
+                  key: 'open' as const,
+                  title: t.privacyPresetOpen,
+                  desc: t.privacyPresetOpenDesc,
+                  Icon: Globe,
+                  accent: 'text-[#5fb38e]',
+                },
+                {
+                  key: 'friends' as const,
+                  title: t.privacyPresetFriends,
+                  desc: t.privacyPresetFriendsDesc,
+                  Icon: Users,
+                  accent: 'text-[#e09f5a]',
+                },
+                {
+                  key: 'private' as const,
+                  title: t.privacyPresetPrivate,
+                  desc: t.privacyPresetPrivateDesc,
+                  Icon: Lock,
+                  accent: 'text-[#e87c6f]',
+                },
+              ] as const
+            ).map((p) => {
+              const Icon = p.Icon;
+              const isActive = activePreset === p.key;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => applyPreset(p.key)}
+                  className={`text-left rounded-xl p-3.5 border transition-all space-y-1.5 cursor-pointer ${
+                    isActive
+                      ? 'bg-[#e09f5a]/10 border-[#e09f5a]/55 ring-1 ring-[#e09f5a]/25'
+                      : 'bg-[#0b0c10]/70 border-white/[0.07] hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Icon className={`w-4 h-4 ${p.accent} shrink-0`} />
+                      <span className="text-xs sm:text-sm font-semibold text-[#f3efe6] truncate">
+                        {p.title}
+                      </span>
+                    </div>
+                    {isActive && <Check className="w-3.5 h-3.5 text-[#e09f5a] shrink-0" />}
+                  </div>
+                  <p className="text-[11px] text-[#9ca3af] leading-snug">{p.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="rounded-xl bg-[#0b0c10]/55 border border-white/[0.06] px-3.5 py-2.5 text-xs text-[#9ca3af] flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium text-[#d1d5db]">
+              {lang === 'uk' ? 'Зараз бачать інші:' : 'Visible to others:'}
+            </span>
+            <span>
+              {t.songsRatedTab}: <strong className="text-[#f3efe6]">{modeLabel(privacy.ratingsVisibility)}</strong>
+            </span>
+            <span>·</span>
+            <span>
+              {lang === 'uk' ? 'Нотатки' : 'Notes'}: <strong className="text-[#f3efe6]">{modeLabel(privacy.notesVisibility)}</strong>
+            </span>
+            <span>·</span>
+            <span>
+              {t.tabFriends}: <strong className="text-[#f3efe6]">{modeLabel(privacy.connectionsVisibility)}</strong>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setFineTuneOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#e09f5a] hover:underline cursor-pointer"
+          >
+            {fineTuneOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            <span>{t.privacyFineTune}</span>
+          </button>
+
+          {fineTuneOpen && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-1">
+              {(
+                [
+                  {
+                    scope: 'ratings' as const,
+                    title: t.whoCanSeeRatings,
+                    icon: <Eye className="w-4 h-4 text-[#e09f5a] shrink-0" />,
+                    mode: privacy.ratingsVisibility,
+                    selectedIds: privacy.selectedRatingsFriendIds,
+                    activeClass: 'bg-[#e09f5a]/20 text-[#e09f5a] border-[#e09f5a]/50',
+                    onSelect: (mode: VisibilityMode) =>
+                      void persistPrivacy({ ...privacy, ratingsVisibility: mode }),
+                  },
+                  {
+                    scope: 'notes' as const,
+                    title: t.whoCanSeeNotes,
+                    icon: <MessageSquare className="w-4 h-4 text-[#d95d4e] shrink-0" />,
+                    mode: privacy.notesVisibility,
+                    selectedIds: privacy.selectedNotesFriendIds,
+                    activeClass: 'bg-[#d95d4e]/20 text-[#e87c6f] border-[#d95d4e]/50',
+                    onSelect: (mode: VisibilityMode) =>
+                      void persistPrivacy({ ...privacy, notesVisibility: mode }),
+                  },
+                  {
+                    scope: 'connections' as const,
+                    title: t.whoCanSeeConnections,
+                    icon: <Users className="w-4 h-4 text-[#7fa8d9] shrink-0" />,
+                    mode: privacy.connectionsVisibility,
+                    selectedIds: privacy.selectedConnectionsFriendIds,
+                    activeClass: 'bg-[#7fa8d9]/20 text-[#9ec0e8] border-[#7fa8d9]/50',
+                    onSelect: (mode: VisibilityMode) =>
+                      void persistPrivacy({ ...privacy, connectionsVisibility: mode }),
+                  },
+                ] as const
+              ).map((card) => (
+                <div
+                  key={card.scope}
+                  className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.07] p-3.5 space-y-3"
+                >
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#f3efe6]">
+                    {card.icon}
+                    <span>{card.title}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {visibilityOptions.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => card.onSelect(opt.key)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border text-left transition-colors cursor-pointer ${
+                          card.mode === opt.key
+                            ? card.activeClass
+                            : 'bg-white/[0.03] text-[#9ca3af] border-white/10 hover:text-[#f3efe6]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  {card.mode === 'selected' && (
+                    <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                      <div className="text-[11px] text-[#9ca3af]">{t.selectFriendsLabel}</div>
+                      {friends.length === 0 ? (
+                        <p className="text-xs text-[#6b7280]">{t.noMutualFriendsForSelect}</p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                          {friends.map((fr) => {
+                            const checked = card.selectedIds.includes(fr.id);
+                            return (
+                              <button
+                                key={fr.id}
+                                type="button"
+                                onClick={() => toggleFriendSelection(card.scope, fr.id)}
+                                className={`px-2.5 py-1 rounded-full text-xs border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                  checked
+                                    ? 'bg-[#5fb38e]/20 text-[#5fb38e] border-[#5fb38e]/45'
+                                    : 'bg-white/[0.03] text-[#9ca3af] border-white/10 hover:text-[#f3efe6]'
+                                }`}
+                              >
+                                {checked && <Check className="w-3 h-3" />}
+                                <span>{fr.displayName}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function AccountSecuritySection() {
-  const { logout } = useAuth();
-  const { lang } = usePreferences();
+  const { user, logout, refreshMe } = useAuth();
+  const { t, lang } = usePreferences();
 
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pwBusy, setPwBusy] = useState(false);
 
-  const [regenPw, setRegenPw] = useState('');
-  const [regenBusy, setRegenBusy] = useState(false);
-  const [regenErr, setRegenErr] = useState<string | null>(null);
-  const [newCodes, setNewCodes] = useState<string[] | null>(null);
+  const [tgBotUsername, setTgBotUsername] = useState<string | null>(null);
+  const [tgDeepLink, setTgDeepLink] = useState<string | null>(null);
+  const [tgBusy, setTgBusy] = useState(false);
+  const [tgErr, setTgErr] = useState<string | null>(null);
 
   const [blockedUsers, setBlockedUsers] = useState<BlockedUserItem[]>([]);
   const [delPw, setDelPw] = useState('');
@@ -645,7 +998,39 @@ function AccountSecuritySection() {
       .getBlockedUsers()
       .then((res) => setBlockedUsers(res.blocks))
       .catch(() => {});
+    api
+      .getAuthProviders()
+      .then((res) => setTgBotUsername(res.telegramBotUsername))
+      .catch(() => {});
   }, []);
+
+  const handleStartTelegramLink = async () => {
+    setTgBusy(true);
+    setTgErr(null);
+    try {
+      const res = await api.startTelegramLink();
+      setTgDeepLink(res.deepLink);
+      window.open(res.deepLink, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setTgErr(err instanceof Error ? err.message : t.errorText);
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleUnlinkTelegram = async () => {
+    setTgBusy(true);
+    setTgErr(null);
+    try {
+      await api.unlinkTelegram();
+      setTgDeepLink(null);
+      await refreshMe();
+    } catch (err) {
+      setTgErr(err instanceof Error ? err.message : t.errorText);
+    } finally {
+      setTgBusy(false);
+    }
+  };
 
   return (
     <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-5">
@@ -656,7 +1041,79 @@ function AccountSecuritySection() {
         </h2>
       </div>
 
-      {/* Change Password */}
+      {/* Telegram Link */}
+      <div className="space-y-3 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Send className="w-4 h-4 text-[#38bdf8] shrink-0" />
+            <span className="text-xs font-semibold text-[#f3efe6]">{t.tgLinkTitle}</span>
+          </div>
+          {user?.telegramLinked ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#5fb38e]/15 border border-[#5fb38e]/30 text-[11px] font-medium text-[#7cc9a7]">
+              <CheckCircle2 className="w-3 h-3" />
+              {t.tgLinkedStatus}
+            </span>
+          ) : (
+            <span className="text-[11px] text-[#9ca3af]">{t.tgNotLinkedStatus}</span>
+          )}
+        </div>
+
+        {user?.telegramLinked ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={tgBusy}
+              onClick={() => void handleUnlinkTelegram()}
+              className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-[#d95d4e]/20 border border-white/10 text-xs font-medium text-[#f3efe6] hover:text-[#e87c6f] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {tgBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlink className="w-3.5 h-3.5" />}
+              <span>{t.tgUnlinkBtn}</span>
+            </button>
+          </div>
+        ) : !tgBotUsername ? (
+          <p className="text-xs text-[#9ca3af]">{t.tgBotNotConfigured}</p>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={tgBusy}
+                onClick={() => void handleStartTelegramLink()}
+                className="h-9 px-4 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/35 text-xs font-semibold text-[#7dd3fc] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {tgBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                <span>{t.tgLinkBtn}</span>
+              </button>
+              {tgDeepLink && (
+                <button
+                  type="button"
+                  onClick={() => void refreshMe()}
+                  className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/15 text-xs font-medium text-[#f3efe6] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{t.tgRefreshStatusBtn}</span>
+                </button>
+              )}
+            </div>
+            {tgDeepLink && (
+              <p className="text-[11px] text-[#9ca3af]">
+                {t.tgOpenBotHint}{' '}
+                <a
+                  href={tgDeepLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#7dd3fc] underline break-all"
+                >
+                  {tgDeepLink}
+                </a>
+              </p>
+            )}
+          </div>
+        )}
+        {tgErr && <p className="text-xs text-[#e87c6f]">{tgErr}</p>}
+      </div>
+
+      {/* Change / Set Password */}
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -666,6 +1123,7 @@ function AccountSecuritySection() {
             await api.changePassword(curPw, newPw);
             setCurPw('');
             setNewPw('');
+            await refreshMe();
             setPwMsg({
               ok: true,
               text: lang === 'uk' ? 'Пароль змінено.' : 'Password changed.',
@@ -679,17 +1137,25 @@ function AccountSecuritySection() {
         className="space-y-3 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-4"
       >
         <div className="text-xs font-semibold text-[#f3efe6]">
-          {lang === 'uk' ? 'Змінити пароль' : 'Change Password'}
+          {user?.hasPassword === false
+            ? lang === 'uk'
+              ? 'Встановити локальний пароль'
+              : 'Set Local Password'
+            : lang === 'uk'
+              ? 'Змінити пароль'
+              : 'Change Password'}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <input
-            type="password"
-            required
-            value={curPw}
-            onChange={(e) => setCurPw(e.target.value)}
-            placeholder={lang === 'uk' ? 'Поточний пароль' : 'Current password'}
-            className="h-9 px-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6]"
-          />
+          {user?.hasPassword !== false && (
+            <input
+              type="password"
+              required
+              value={curPw}
+              onChange={(e) => setCurPw(e.target.value)}
+              placeholder={lang === 'uk' ? 'Поточний пароль' : 'Current password'}
+              className="h-9 px-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6]"
+            />
+          )}
           <input
             type="password"
             required
@@ -714,47 +1180,6 @@ function AccountSecuritySection() {
             </span>
           )}
         </div>
-      </form>
-
-      {/* Regenerate Recovery Codes */}
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setRegenBusy(true);
-          setRegenErr(null);
-          try {
-            const res = await api.regenerateRecoveryCodes(regenPw);
-            setNewCodes(res.recoveryCodes);
-            setRegenPw('');
-          } catch (err) {
-            setRegenErr(err instanceof Error ? err.message : 'Error');
-          } finally {
-            setRegenBusy(false);
-          }
-        }}
-        className="space-y-3 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-4"
-      >
-        <div className="text-xs font-semibold text-[#f3efe6]">
-          {lang === 'uk' ? 'Перегенерувати 8 кодів відновлення' : 'Regenerate 8 Recovery Codes'}
-        </div>
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <input
-            type="password"
-            required
-            value={regenPw}
-            onChange={(e) => setRegenPw(e.target.value)}
-            placeholder={lang === 'uk' ? 'Підтвердьте поточний пароль' : 'Confirm current password'}
-            className="flex-1 h-9 px-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6]"
-          />
-          <button
-            type="submit"
-            disabled={regenBusy}
-            className="h-9 px-4 rounded-xl bg-white/[0.08] hover:bg-white/15 text-xs font-semibold text-[#f3efe6] cursor-pointer"
-          >
-            {lang === 'uk' ? 'Згенерувати нові коди' : 'Generate new codes'}
-          </button>
-        </div>
-        {regenErr && <p className="text-xs text-[#e87c6f]">{regenErr}</p>}
       </form>
 
       {/* Blocked Users */}
@@ -826,8 +1251,6 @@ function AccountSecuritySection() {
         </div>
         {delErr && <p className="text-xs text-[#e87c6f]">{delErr}</p>}
       </form>
-
-      {newCodes && <RecoveryCodesModal codes={newCodes} onClose={() => setNewCodes(null)} />}
     </section>
   );
 }

@@ -1,42 +1,63 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   Camera,
   Check,
   CheckCircle2,
   Copy,
+  Disc3,
   Eye,
   HeartHandshake,
   Loader2,
   Lock,
-  MessageSquare,
+  Menu,
+  Music2,
+  Pencil,
   Search,
   Trash2,
+  Trophy,
+  UserMinus,
   UserPlus,
   Users,
-  UserMinus,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
+import { CATEGORY_LABELS } from '../i18n/translations';
 import type {
+  Category,
   MyBadgesResponse,
-  PrivacySettings,
   PublicUserCard,
   PublicUserProfileResponse,
   SocialOverviewResponse,
-  VisibilityMode,
 } from '../types';
-import { RatingInteractions } from '../components/RatingInteractions';
-import { ProfileRatingsView } from '../components/ProfileRatingsView';
 import { AvatarCropModal } from '../components/AvatarCropModal';
-import { OwnerBadgeShelf } from '../components/BadgeShelf';
+import { OwnerBadgeShelf, PublicBadgeShelf } from '../components/BadgeShelf';
+import { ProfileRatingsView } from '../components/ProfileRatingsView';
+import { RatingInteractions } from '../components/RatingInteractions';
+
+type ProfileTab = 'songs' | 'releases' | 'friends' | 'followers' | 'following' | 'search';
 
 export function ProfilePage() {
   const { user, refreshMe } = useAuth();
-  const { t } = usePreferences();
+  const { t, lang } = usePreferences();
+  const navigate = useNavigate();
 
+  const [profileData, setProfileData] = useState<PublicUserProfileResponse | null>(null);
+  const [social, setSocial] = useState<SocialOverviewResponse | null>(null);
+  const [loadingProfile, setLoadingProfile] = useState(true);
+  const [myBadges, setMyBadges] = useState<MyBadgesResponse | null>(null);
+  const [badgeConfigOpen, setBadgeConfigOpen] = useState(false);
+
+  // Menu, Guest Preview & Edit Modal
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [guestPreview, setGuestPreview] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // Edit Profile form state
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [bio, setBio] = useState(user?.bio || '');
   const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl || '');
@@ -44,32 +65,18 @@ export function ProfilePage() {
   const [deletingAvatar, setDeletingAvatar] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const bioRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const [social, setSocial] = useState<SocialOverviewResponse | null>(null);
-  const [loadingSocial, setLoadingSocial] = useState(true);
-  const [privacy, setPrivacy] = useState<PrivacySettings>({
-    ratingsVisibility: user?.ratingsVisibility || 'everyone',
-    notesVisibility: user?.notesVisibility || 'nobody',
-    connectionsVisibility: user?.connectionsVisibility || 'everyone',
-    selectedRatingsFriendIds: [],
-    selectedNotesFriendIds: [],
-    selectedConnectionsFriendIds: [],
-  });
-  const [savingPrivacy, setSavingPrivacy] = useState(false);
-  const [privacyMsg, setPrivacyMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-
-  const [activeTab, setActiveTab] = useState<'friends' | 'followers' | 'following' | 'search' | 'ratings'>('friends');
+  // Tabs & Filters
+  const [tab, setTab] = useState<ProfileTab>('songs');
+  const [artistFilter, setArtistFilter] = useState<number | 'all'>('all');
+  const [q, setQ] = useState('');
+  const [connFilter, setConnFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<PublicUserCard[]>([]);
   const [searching, setSearching] = useState(false);
-  const [myRatingsData, setMyRatingsData] = useState<PublicUserProfileResponse | null>(null);
-  const [loadingMyRatings, setLoadingMyRatings] = useState(false);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
   const [copiedMySlug, setCopiedMySlug] = useState(false);
-  const [myBadges, setMyBadges] = useState<MyBadgesResponse | null>(null);
-
-  const bioRef = useRef<HTMLTextAreaElement | null>(null);
-  const hasAutoPickedTabRef = useRef(false);
 
   useEffect(() => {
     if (user) {
@@ -84,42 +91,50 @@ export function ProfilePage() {
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.max(76, el.scrollHeight + 2)}px`;
-  }, [bio]);
-
-  const loadSocial = useCallback(async () => {
-    setLoadingSocial(true);
-    try {
-      const data = await api.getSocialOverview();
-      setSocial(data);
-      setPrivacy(data.privacy);
-      if (!hasAutoPickedTabRef.current) {
-        hasAutoPickedTabRef.current = true;
-        if (data.friends.length === 0 && data.followers.length === 0) {
-          setActiveTab('search');
-        }
-      }
-    } finally {
-      setLoadingSocial(false);
-    }
-  }, []);
+  }, [bio, editModalOpen]);
 
   useEffect(() => {
-    void loadSocial();
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    if (!user) return;
+    setLoadingProfile(true);
+    try {
+      const [profRes, socRes] = await Promise.all([
+        api.getUserProfile(user.slug || user.id),
+        api.getSocialOverview(),
+      ]);
+      setProfileData(profRes);
+      setSocial(socRes);
+    } finally {
+      setLoadingProfile(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadAll();
     api
       .getMyBadges()
       .then(setMyBadges)
       .catch(() => {});
     const onSocialUpdated = () => {
-      void loadSocial();
+      void loadAll();
     };
     window.addEventListener('dtr:social-updated', onSocialUpdated);
     return () => window.removeEventListener('dtr:social-updated', onSocialUpdated);
-  }, [loadSocial]);
+  }, [loadAll]);
 
-  const runSearch = useCallback(async (q: string) => {
+  const runSearch = useCallback(async (queryStr: string) => {
     setSearching(true);
     try {
-      const res = await api.searchUsers(q);
+      const res = await api.searchUsers(queryStr);
       setSearchResults(res.users);
     } finally {
       setSearching(false);
@@ -127,12 +142,12 @@ export function ProfilePage() {
   }, []);
 
   useEffect(() => {
-    if (activeTab !== 'search') return;
+    if (tab !== 'search') return;
     const timer = window.setTimeout(() => {
       void runSearch(searchQuery);
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [activeTab, searchQuery, runSearch]);
+  }, [tab, searchQuery, runSearch]);
 
   const handleAvatarFile = (file: File | undefined) => {
     if (!file) return;
@@ -148,6 +163,7 @@ export function ProfilePage() {
     const res = await api.uploadAvatar(blob);
     setAvatarUrl(res.avatarUrl);
     await refreshMe();
+    await loadAll();
     setProfileMsg({ type: 'ok', text: t.avatarUploadedMsg });
   };
 
@@ -159,6 +175,7 @@ export function ProfilePage() {
       await api.deleteAvatar();
       setAvatarUrl('');
       await refreshMe();
+      await loadAll();
       setProfileMsg({ type: 'ok', text: t.avatarDeletedMsg });
     } catch (err) {
       setProfileMsg({
@@ -181,7 +198,12 @@ export function ProfilePage() {
         avatarUrl: avatarUrl.trim() ? avatarUrl.trim() : null,
       });
       await refreshMe();
+      await loadAll();
       setProfileMsg({ type: 'ok', text: t.profileSavedMsg });
+      window.setTimeout(() => {
+        setEditModalOpen(false);
+        setProfileMsg(null);
+      }, 650);
     } catch (err) {
       setProfileMsg({
         type: 'err',
@@ -192,44 +214,6 @@ export function ProfilePage() {
     }
   };
 
-  const handleSavePrivacy = async () => {
-    setSavingPrivacy(true);
-    setPrivacyMsg(null);
-    try {
-      const res = await api.updatePrivacy(privacy);
-      setPrivacy(res.privacy);
-      await refreshMe();
-      setPrivacyMsg({ type: 'ok', text: t.privacySavedMsg });
-    } catch (err) {
-      setPrivacyMsg({
-        type: 'err',
-        text: err instanceof Error ? err.message : t.errorText,
-      });
-    } finally {
-      setSavingPrivacy(false);
-    }
-  };
-
-  const toggleFriendSelection = (
-    scope: 'ratings' | 'notes' | 'connections',
-    friendId: number
-  ) => {
-    setPrivacy((prev) => {
-      const key =
-        scope === 'ratings'
-          ? 'selectedRatingsFriendIds'
-          : scope === 'notes'
-          ? 'selectedNotesFriendIds'
-          : 'selectedConnectionsFriendIds';
-      const exists = prev[key].includes(friendId);
-      return {
-        ...prev,
-        [key]: exists ? prev[key].filter((id) => id !== friendId) : [...prev[key], friendId],
-      };
-    });
-    setPrivacyMsg(null);
-  };
-
   const handleFollowToggle = async (target: PublicUserCard) => {
     setBusyUserId(target.id);
     try {
@@ -238,8 +222,8 @@ export function ProfilePage() {
       } else {
         await api.followUser(target.id);
       }
-      await loadSocial();
-      if (activeTab === 'search') {
+      await loadAll();
+      if (tab === 'search') {
         await runSearch(searchQuery);
       }
       window.dispatchEvent(new CustomEvent('dtr:social-updated'));
@@ -248,16 +232,44 @@ export function ProfilePage() {
     }
   };
 
-  const visibilityOptions: { key: VisibilityMode; label: string }[] = [
-    { key: 'everyone', label: t.visEveryone },
-    { key: 'friends', label: t.visFriends },
-    { key: 'selected', label: t.visSelected },
-    { key: 'nobody', label: t.visNobody },
-  ];
+  if (loadingProfile || !user || !profileData) {
+    return (
+      <div className="space-y-6 animate-pulse max-w-5xl">
+        <div className="h-40 rounded-3xl bg-[#13151c]" />
+        <div className="h-64 rounded-2xl bg-[#13151c]" />
+      </div>
+    );
+  }
 
+  const { profile, counts, artists, ratedSongs, ratedReleases } = profileData;
   const friends = social?.friends || [];
   const followers = social?.followers || [];
   const following = social?.following || [];
+
+  const qLower = q.trim().toLowerCase();
+  const filteredSongs = ratedSongs.filter((s) => {
+    if (artistFilter !== 'all' && s.artist_id !== artistFilter) return false;
+    if (qLower && !`${s.title} ${s.artist_name} ${s.note || ''}`.toLowerCase().includes(qLower)) {
+      return false;
+    }
+    return true;
+  });
+
+  const filteredReleases = ratedReleases.filter((r) => {
+    if (artistFilter !== 'all' && r.artist_id !== artistFilter) return false;
+    if (qLower && !`${r.title} ${r.artist_name} ${r.note || ''}`.toLowerCase().includes(qLower)) {
+      return false;
+    }
+    return true;
+  });
+
+  const connLower = connFilter.trim().toLowerCase();
+  const filterPeople = (list: PublicUserCard[]) =>
+    connLower
+      ? list.filter((p) =>
+          `${p.displayName} ${p.slug} ${p.bio}`.toLowerCase().includes(connLower)
+        )
+      : list;
 
   const renderUserCard = (person: PublicUserCard) => {
     const busy = busyUserId === person.id;
@@ -308,9 +320,7 @@ export function ProfilePage() {
                 </span>
               ) : null}
             </div>
-            {person.bio && (
-              <p className="text-xs text-[#9ca3af] line-clamp-2 mt-0.5">{person.bio}</p>
-            )}
+            {person.bio && <p className="text-xs text-[#9ca3af] line-clamp-2 mt-0.5">{person.bio}</p>}
           </div>
         </div>
 
@@ -321,31 +331,33 @@ export function ProfilePage() {
           >
             {t.openProfileBtn}
           </Link>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleFollowToggle(person)}
-            className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
-              person.iFollow
-                ? 'bg-white/[0.04] hover:bg-[#d95d4e]/20 text-[#9ca3af] hover:text-[#e87c6f] border-white/10'
-                : 'bg-[#d95d4e] hover:bg-[#c84d3e] text-white border-transparent'
-            }`}
-          >
-            {busy ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : person.iFollow ? (
-              <UserMinus className="w-3.5 h-3.5" />
-            ) : (
-              <UserPlus className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {person.iFollow
-                ? t.unfollowBtn
-                : person.followsMe
-                ? t.followBackBtn
-                : t.followBtn}
-            </span>
-          </button>
+          {!guestPreview && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleFollowToggle(person)}
+              className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                person.iFollow
+                  ? 'bg-white/[0.04] hover:bg-[#d95d4e]/20 text-[#9ca3af] hover:text-[#e87c6f] border-white/10'
+                  : 'bg-[#d95d4e] hover:bg-[#c84d3e] text-white border-transparent'
+              }`}
+            >
+              {busy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : person.iFollow ? (
+                <UserMinus className="w-3.5 h-3.5" />
+              ) : (
+                <UserPlus className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {person.iFollow
+                  ? t.unfollowBtn
+                  : person.followsMe
+                    ? t.followBackBtn
+                    : t.followBtn}
+              </span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -353,475 +365,593 @@ export function ProfilePage() {
 
   return (
     <div className="space-y-6 sm:space-y-8 max-w-5xl">
-      {/* Page Title */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <h1 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold text-[#f3efe6] break-words">
-            {t.profileTitle}
-          </h1>
-          <p className="text-xs sm:text-sm text-[#9ca3af] mt-1">{t.profileSub}</p>
+      {guestPreview && (
+        <div className="rounded-2xl bg-[#e09f5a]/15 border border-[#e09f5a]/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#f3efe6]">
+          <div className="flex items-center gap-2">
+            <Eye className="w-4 h-4 text-[#e09f5a] shrink-0" />
+            <span>{t.profileGuestBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setGuestPreview(false);
+              if (tab === 'search') setTab('songs');
+            }}
+            className="px-3 py-1 rounded-lg bg-[#e09f5a] hover:bg-[#d18f49] text-[#0b0c10] font-semibold cursor-pointer"
+          >
+            {t.profileGuestExit}
+          </button>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num shrink-0">
-          {user?.slug && (
+      )}
+
+      {/* Profile Header matching UserProfilePage */}
+      <section className="relative rounded-3xl bg-gradient-to-br from-[#171923] via-[#13151c] to-[#1a1418] border border-white/[0.08] p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+        <div className="flex items-start sm:items-center gap-4 sm:gap-5 min-w-0">
+          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-[#1a1d27] border border-white/15 shrink-0 flex items-center justify-center shadow-xl">
+            {profile.avatarUrl ? (
+              <img
+                src={profile.avatarUrl}
+                alt={profile.displayName}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <span className="font-display text-2xl sm:text-3xl font-bold text-[#e09f5a] uppercase">
+                {profile.displayName.slice(0, 1)}
+              </span>
+            )}
+          </div>
+
+          <div className="min-w-0 space-y-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="font-display text-xl sm:text-3xl font-bold text-[#f3efe6] break-words">
+                {profile.displayName}
+              </h1>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(
+                      `${window.location.origin}/users/${profile.slug || profile.id}`
+                    );
+                    setCopiedMySlug(true);
+                    window.setTimeout(() => setCopiedMySlug(false), 2000);
+                  } catch {}
+                }}
+                className="px-2 py-0.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 font-mono-num text-[11px] text-[#9ca3af] hover:text-[#e09f5a] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                title={t.copyMyLinkBtn}
+              >
+                {copiedMySlug ? (
+                  <Check className="w-3 h-3 text-[#5fb38e]" />
+                ) : (
+                  <Copy className="w-3 h-3" />
+                )}
+                <span>{copiedMySlug ? t.linkCopiedText : `@${profile.slug || profile.id}`}</span>
+              </button>
+            </div>
+
+            {profile.bio && (
+              <p className="text-xs sm:text-sm text-[#d1d5db] whitespace-pre-wrap break-words max-w-2xl">
+                {profile.bio}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono-num">
+              {(
+                [
+                  { key: 'friends', label: `${counts.friends} ${t.tabFriends.toLowerCase()}` },
+                  { key: 'followers', label: `${counts.followers} ${t.tabFollowers.toLowerCase()}` },
+                  { key: 'following', label: `${counts.following} ${t.tabFollowing.toLowerCase()}` },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  className={`px-2 py-0.5 rounded-lg border transition-colors cursor-pointer ${
+                    tab === item.key
+                      ? 'bg-[#e09f5a]/15 text-[#e09f5a] border-[#e09f5a]/40'
+                      : 'bg-white/[0.04] text-[#9ca3af] border-white/[0.08] hover:text-[#f3efe6]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Owner Menu (three bars) */}
+        {!guestPreview && (
+          <div ref={menuRef} className="relative self-end sm:self-start shrink-0">
             <button
               type="button"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(`${window.location.origin}/users/${user.slug}`);
-                  setCopiedMySlug(true);
-                  window.setTimeout(() => setCopiedMySlug(false), 2000);
-                } catch {}
-              }}
-              className="px-2.5 py-1 rounded-full bg-[#e09f5a]/15 hover:bg-[#e09f5a]/25 text-[#e09f5a] border border-[#e09f5a]/30 inline-flex items-center gap-1 transition-colors"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="Profile menu"
+              aria-expanded={menuOpen}
+              className="w-10 h-10 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[#f3efe6] flex items-center justify-center transition-colors cursor-pointer"
             >
-              {copiedMySlug ? <Check className="w-3 h-3 text-[#5fb38e]" /> : <Copy className="w-3 h-3" />}
-              <span>{copiedMySlug ? t.linkCopiedText : `/users/${user.slug}`}</span>
+              <Menu className="w-5 h-5" />
             </button>
-          )}
-          <Link
-            to="/friends"
-            className="px-2.5 py-1 rounded-full bg-[#d95d4e] hover:bg-[#c84d3e] text-white font-semibold transition-colors"
-          >
-            {t.goToFriendsSearchBtn}
-          </Link>
-        </div>
-      </div>
 
-      {/* Avatar, Nickname & Bio Editor */}
-      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-5">
-        <form onSubmit={handleSaveProfile} className="space-y-4">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-            <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-[#1a1d27] border border-white/15 shrink-0 flex items-center justify-center">
-              {avatarUrl ? (
-                <img
-                  src={avatarUrl}
-                  alt={displayName || user?.displayName}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span className="font-display text-2xl sm:text-3xl font-bold text-[#e09f5a] uppercase">
-                  {(displayName || user?.displayName || '?').slice(0, 1)}
-                </span>
-              )}
-            </div>
-
-            <div className="flex-1 min-w-0 w-full space-y-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-[#f3efe6] inline-flex items-center gap-1.5 cursor-pointer transition-colors">
-                  <Camera className="w-3.5 h-3.5 text-[#e09f5a]" />
-                  <span>{t.uploadAvatarBtn}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => void handleAvatarFile(e.target.files?.[0])}
-                  />
-                </label>
-
-                {avatarUrl && (
+            {menuOpen && (
+              <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-[#13151c] border border-white/15 shadow-2xl shadow-black/50 p-1.5 z-30 space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setProfileMsg(null);
+                    setEditModalOpen(true);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-[#f3efe6] hover:bg-white/[0.07] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-4 h-4 text-[#e09f5a] shrink-0" />
+                  <span>{t.profileMenuEdit}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigate('/settings#privacy');
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-[#f3efe6] hover:bg-white/[0.07] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Lock className="w-4 h-4 text-[#5fb38e] shrink-0" />
+                  <span>{t.profileMenuPrivacy}</span>
+                </button>
+                {myBadges?.hasAny && (
                   <button
                     type="button"
-                    disabled={deletingAvatar}
-                    onClick={() => void handleDeleteAvatar()}
-                    className="h-9 px-3 rounded-xl bg-white/[0.04] hover:bg-[#d95d4e]/20 border border-white/10 text-xs text-[#9ca3af] hover:text-[#e87c6f] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setBadgeConfigOpen(true);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-[#f3efe6] hover:bg-white/[0.07] flex items-center gap-2.5 transition-colors cursor-pointer"
                   >
-                    {deletingAvatar ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="w-3.5 h-3.5" />
-                    )}
-                    <span>{t.removeAvatarBtn}</span>
+                    <Trophy className="w-4 h-4 text-[#e09f5a] shrink-0" />
+                    <span>{t.profileMenuBadges}</span>
                   </button>
                 )}
-              </div>
-
-              <input
-                type="text"
-                value={avatarUrl.startsWith('data:') ? '' : avatarUrl}
-                onChange={(e) => setAvatarUrl(e.target.value)}
-                placeholder={t.avatarUrlPlaceholder}
-                className="w-full h-9 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-xs text-[#f3efe6] placeholder:text-[#6b7280] focus:outline-none focus:border-[#e09f5a]"
-              />
-            </div>
-          </div>
-
-          {cropFile && (
-            <AvatarCropModal
-              file={cropFile}
-              onClose={() => setCropFile(null)}
-              onConfirm={handleConfirmAvatarCrop}
-            />
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs text-[#9ca3af] mb-1.5">{t.displayNameField}</label>
-              <input
-                type="text"
-                required
-                maxLength={60}
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-[#9ca3af] mb-1.5">{t.emailField}</label>
-              <div className="h-10 px-3 rounded-xl bg-[#0b0c10]/60 border border-white/[0.07] text-sm text-[#9ca3af] flex items-center justify-between gap-2">
-                <span className="truncate">{user?.email}</span>
-                <Link to="/settings" className="text-[11px] text-[#e09f5a] hover:underline shrink-0">
-                  {t.navSettings}
-                </Link>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between text-xs text-[#9ca3af] mb-1.5">
-              <label>{t.bioLabel}</label>
-              <span className="font-mono-num text-[11px] text-[#6b7280]">{bio.length}/500</span>
-            </div>
-            <textarea
-              ref={bioRef}
-              rows={2}
-              maxLength={500}
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              placeholder={t.bioPlaceholder}
-              className="w-full resize-y overflow-hidden rounded-xl bg-[#0b0c10] border border-white/10 p-3 text-sm text-[#f3efe6] placeholder:text-[#6b7280] focus:outline-none focus:border-[#e09f5a]"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="submit"
-              disabled={savingProfile}
-              className="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] disabled:opacity-50 text-[#0b0c10] text-sm font-bold inline-flex items-center gap-2 transition-colors"
-            >
-              {savingProfile && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{t.saveProfileBtn}</span>
-            </button>
-
-            {profileMsg && (
-              <div
-                className={`text-xs flex items-center gap-1.5 ${
-                  profileMsg.type === 'ok' ? 'text-[#5fb38e]' : 'text-[#e87c6f]'
-                }`}
-              >
-                {profileMsg.type === 'ok' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                )}
-                <span>{profileMsg.text}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setBadgeConfigOpen(false);
+                    setGuestPreview(true);
+                    if (tab === 'search') setTab('songs');
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-[#f3efe6] hover:bg-white/[0.07] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Eye className="w-4 h-4 text-[#7fa8d9] shrink-0" />
+                  <span>{t.profileMenuGuestView}</span>
+                </button>
               </div>
             )}
           </div>
-        </form>
+        )}
       </section>
 
-      {/* Secret Badge Showcase & Inventory (renders nothing if 0 unlocked) */}
-      <OwnerBadgeShelf data={myBadges} onUpdated={setMyBadges} />
+      {/* Badge Showcase */}
+      {guestPreview ? (
+        <PublicBadgeShelf badges={profileData.badges || []} />
+      ) : (
+        <OwnerBadgeShelf
+          data={myBadges}
+          onUpdated={async (next) => {
+            setMyBadges(next);
+            await loadAll();
+          }}
+          externalConfigOpen={badgeConfigOpen}
+          onExternalConfigChange={setBadgeConfigOpen}
+          hideHeaderButton
+        />
+      )}
 
-      {/* Granular Independent Privacy Section */}
-      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <Lock className="w-5 h-5 text-[#5fb38e] shrink-0" />
-            <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
-              {t.privacyTitle}
-            </h2>
-          </div>
-          <p className="text-xs sm:text-sm text-[#9ca3af] mt-1">{t.privacySub}</p>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          {(
-            [
-              {
-                scope: 'ratings' as const,
-                title: t.whoCanSeeRatings,
-                icon: <Eye className="w-4 h-4 text-[#e09f5a] shrink-0" />,
-                mode: privacy.ratingsVisibility,
-                selectedIds: privacy.selectedRatingsFriendIds,
-                activeClass: 'bg-[#e09f5a]/20 text-[#e09f5a] border-[#e09f5a]/50',
-                onSelect: (mode: VisibilityMode) => {
-                  setPrivacy((p) => ({ ...p, ratingsVisibility: mode }));
-                  setPrivacyMsg(null);
-                },
-              },
-              {
-                scope: 'notes' as const,
-                title: t.whoCanSeeNotes,
-                icon: <MessageSquare className="w-4 h-4 text-[#d95d4e] shrink-0" />,
-                mode: privacy.notesVisibility,
-                selectedIds: privacy.selectedNotesFriendIds,
-                activeClass: 'bg-[#d95d4e]/20 text-[#e87c6f] border-[#d95d4e]/50',
-                onSelect: (mode: VisibilityMode) => {
-                  setPrivacy((p) => ({ ...p, notesVisibility: mode }));
-                  setPrivacyMsg(null);
-                },
-              },
-              {
-                scope: 'connections' as const,
-                title: t.whoCanSeeConnections,
-                icon: <Users className="w-4 h-4 text-[#7fa8d9] shrink-0" />,
-                mode: privacy.connectionsVisibility,
-                selectedIds: privacy.selectedConnectionsFriendIds,
-                activeClass: 'bg-[#7fa8d9]/20 text-[#9ec0e8] border-[#7fa8d9]/50',
-                onSelect: (mode: VisibilityMode) => {
-                  setPrivacy((p) => ({ ...p, connectionsVisibility: mode }));
-                  setPrivacyMsg(null);
-                },
-              },
-            ] as const
-          ).map((card) => (
-            <div
-              key={card.scope}
-              className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.07] p-4 space-y-3"
-            >
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#f3efe6]">
-                {card.icon}
-                <span>{card.title}</span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                {visibilityOptions.map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => card.onSelect(opt.key)}
-                    className={`px-3 py-2 rounded-lg text-xs font-medium border text-left transition-colors ${
-                      card.mode === opt.key
-                        ? card.activeClass
-                        : 'bg-white/[0.03] text-[#9ca3af] border-white/10 hover:text-[#f3efe6]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              {card.mode === 'selected' && (
-                <div className="pt-2 border-t border-white/[0.06] space-y-2">
-                  <div className="text-[11px] text-[#9ca3af]">{t.selectFriendsLabel}</div>
-                  {friends.length === 0 ? (
-                    <p className="text-xs text-[#6b7280]">{t.noMutualFriendsForSelect}</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
-                      {friends.map((fr) => {
-                        const checked = card.selectedIds.includes(fr.id);
-                        return (
-                          <button
-                            key={fr.id}
-                            type="button"
-                            onClick={() => toggleFriendSelection(card.scope, fr.id)}
-                            className={`px-2.5 py-1 rounded-full text-xs border inline-flex items-center gap-1.5 transition-colors ${
-                              checked
-                                ? 'bg-[#5fb38e]/20 text-[#5fb38e] border-[#5fb38e]/45'
-                                : 'bg-white/[0.03] text-[#9ca3af] border-white/10 hover:text-[#f3efe6]'
-                            }`}
-                          >
-                            {checked && <Check className="w-3 h-3" />}
-                            <span>{fr.displayName}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            disabled={savingPrivacy}
-            onClick={() => void handleSavePrivacy()}
-            className="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-[#5fb38e] hover:bg-[#4ea07c] disabled:opacity-50 text-[#0b0c10] text-sm font-bold inline-flex items-center gap-2 transition-colors"
-          >
-            {savingPrivacy && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>{t.savePrivacyBtn}</span>
-          </button>
-
-          {privacyMsg && (
-            <div
-              className={`text-xs flex items-center gap-1.5 ${
-                privacyMsg.type === 'ok' ? 'text-[#5fb38e]' : 'text-[#e87c6f]'
+      {/* Unified Profile Tabs */}
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1 rounded-xl bg-[#13151c] p-1 border border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => setTab('songs')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                tab === 'songs' ? 'bg-[#d95d4e] text-white' : 'text-[#9ca3af] hover:text-[#f3efe6]'
               }`}
             >
-              {privacyMsg.type === 'ok' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0" />
-              )}
-              <span>{privacyMsg.text}</span>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Friends & Subscriptions */}
-      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Users className="w-5 h-5 text-[#e09f5a] shrink-0" />
-              <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
-                {t.friendsSectionTitle}
-              </h2>
-            </div>
-            <p className="text-xs text-[#9ca3af] mt-1">{t.friendsMutualHint}</p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-1 rounded-xl bg-[#0b0c10] p-1 border border-white/[0.08]">
-          {(
-            [
-              { key: 'friends', label: `${t.tabFriends} (${friends.length})` },
-              { key: 'followers', label: `${t.tabFollowers} (${followers.length})` },
-              { key: 'following', label: `${t.tabFollowing} (${following.length})` },
-              { key: 'search', label: t.tabFindPeople },
-              { key: 'ratings', label: t.myRatingsCommentsTab },
-            ] as const
-          ).map((tab) => (
+              <Music2 className="w-3.5 h-3.5" />
+              <span>
+                {t.songsRatedTab} ({ratedSongs.length})
+              </span>
+            </button>
             <button
-              key={tab.key}
               type="button"
-              onClick={() => {
-                setActiveTab(tab.key);
-                if (tab.key === 'ratings' && user && !myRatingsData && !loadingMyRatings) {
-                  setLoadingMyRatings(true);
-                  void api
-                    .getUserProfile(user.id)
-                    .then((res) => setMyRatingsData(res))
-                    .finally(() => setLoadingMyRatings(false));
-                }
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors text-center truncate cursor-pointer ${
-                activeTab === tab.key
+              onClick={() => setTab('releases')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                tab === 'releases'
                   ? 'bg-[#d95d4e] text-white'
                   : 'text-[#9ca3af] hover:text-[#f3efe6]'
               }`}
             >
-              {tab.label}
+              <Disc3 className="w-3.5 h-3.5" />
+              <span>
+                {t.releasesRatedTab} ({ratedReleases.length})
+              </span>
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setTab('friends')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                tab === 'friends' ? 'bg-[#d95d4e] text-white' : 'text-[#9ca3af] hover:text-[#f3efe6]'
+              }`}
+            >
+              <HeartHandshake className="w-3.5 h-3.5" />
+              <span>
+                {t.tabFriends} ({counts.friends})
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('followers')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                tab === 'followers'
+                  ? 'bg-[#d95d4e] text-white'
+                  : 'text-[#9ca3af] hover:text-[#f3efe6]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>
+                {t.tabFollowers} ({counts.followers})
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('following')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                tab === 'following'
+                  ? 'bg-[#d95d4e] text-white'
+                  : 'text-[#9ca3af] hover:text-[#f3efe6]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>
+                {t.tabFollowing} ({counts.following})
+              </span>
+            </button>
+            {!guestPreview && (
+              <button
+                type="button"
+                onClick={() => setTab('search')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                  tab === 'search' ? 'bg-[#d95d4e] text-white' : 'text-[#9ca3af] hover:text-[#f3efe6]'
+                }`}
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>{t.tabFindPeople}</span>
+              </button>
+            )}
+          </div>
+
+          {(tab === 'songs' || tab === 'releases') && (
+            <div className="flex flex-wrap items-center gap-2">
+              {artists.length > 1 && (
+                <select
+                  value={artistFilter === 'all' ? 'all' : String(artistFilter)}
+                  onChange={(e) =>
+                    setArtistFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                  }
+                  className="h-9 px-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6]"
+                >
+                  <option value="all">{t.allArtists}</option>
+                  {artists.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#6b7280] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder={t.searchSongsPlaceholder}
+                  className="h-9 pl-8 pr-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6] w-48"
+                />
+              </div>
+            </div>
+          )}
+
+          {(tab === 'friends' || tab === 'followers' || tab === 'following') && (
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#6b7280] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={connFilter}
+                onChange={(e) => setConnFilter(e.target.value)}
+                placeholder={t.filterConnectionsPlaceholder}
+                className="h-9 pl-8 pr-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6] w-56"
+              />
+            </div>
+          )}
+
+          {tab === 'search' && (
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#6b7280] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t.searchPeopleBySlugPlaceholder}
+                className="h-9 pl-8 pr-3 rounded-xl bg-[#13151c] border border-white/10 text-xs text-[#f3efe6] w-56"
+              />
+            </div>
+          )}
         </div>
 
-        {activeTab === 'search' && (
-          <div className="relative">
-            <Search className="w-4 h-4 text-[#6b7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t.searchPeopleBySlugPlaceholder}
-              className="w-full h-10 pl-10 pr-4 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] placeholder:text-[#6b7280] focus:outline-none focus:border-[#e09f5a]"
-            />
-          </div>
-        )}
-
-        {activeTab === 'ratings' ? (
-          loadingMyRatings ? (
-            <div className="py-8 flex justify-center">
-              <Loader2 className="w-5 h-5 animate-spin text-[#e09f5a]" />
-            </div>
-          ) : !myRatingsData ||
-            (myRatingsData.ratedSongs.length === 0 && myRatingsData.ratedReleases.length === 0) ? (
-            <div className="rounded-xl bg-[#0b0c10]/50 border border-dashed border-white/10 p-6 text-center text-xs sm:text-sm text-[#9ca3af]">
+        {tab === 'songs' ? (
+          filteredSongs.length === 0 ? (
+            <div className="rounded-2xl bg-[#13151c] border border-white/[0.07] p-8 text-center text-sm text-[#9ca3af]">
               {t.noSharedItems}
             </div>
           ) : (
-            <div className="space-y-6">
-              {user && (
-                <ProfileRatingsView
-                  ownerId={user.id}
-                  songs={myRatingsData.ratedSongs}
-                  releases={myRatingsData.ratedReleases}
-                  canViewRatings
-                  canViewNotes
-                />
-              )}
-              {myRatingsData.ratedReleases.length > 0 && (
-                <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-[#9ca3af]">
-                    {t.releasesRatedTab} ({myRatingsData.ratedReleases.length})
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {myRatingsData.ratedReleases.slice(0, 12).map((rel) => (
-                      <div
-                        key={`my-rel-${rel.id}`}
-                        className="rounded-xl bg-[#0b0c10]/70 border border-white/[0.07] p-3 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="text-[11px] font-semibold text-[#e09f5a]">{rel.artist_name}</span>
-                            <div className="text-sm font-semibold text-[#f3efe6] truncate">{rel.title}</div>
-                          </div>
-                          {rel.rating !== null && (
-                            <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-lg bg-[#e09f5a]/15 text-[#e09f5a] border border-[#e09f5a]/30 shrink-0">
-                              {rel.rating}/100
-                            </span>
-                          )}
-                        </div>
-                        {rel.rating !== null && user && (
-                          <RatingInteractions
-                            ownerId={user.id}
-                            targetType="release"
-                            targetId={rel.id}
-                            initialReactions={rel.reactions || []}
-                            initialCommentCount={rel.commentCount || 0}
-                            inlineCompact
-                          />
+            <ProfileRatingsView
+              ownerId={profile.id}
+              songs={filteredSongs}
+              releases={ratedReleases}
+              canViewRatings
+              canViewNotes
+            />
+          )
+        ) : tab === 'releases' ? (
+          filteredReleases.length === 0 ? (
+            <div className="rounded-2xl bg-[#13151c] border border-white/[0.07] p-8 text-center text-sm text-[#9ca3af]">
+              {t.noSharedItems}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {filteredReleases.map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-2xl bg-[#13151c] border border-white/[0.07] p-4 flex flex-col gap-3"
+                >
+                  <div className="flex items-start gap-3.5">
+                    {r.cover_url ? (
+                      <img
+                        src={r.cover_url}
+                        alt={r.title}
+                        className="w-16 h-16 rounded-xl object-cover shrink-0 border border-white/10"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-xl bg-[#1a1d27] flex items-center justify-center shrink-0">
+                        <Disc3 className="w-7 h-7 text-[#4b5563]" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-[#e09f5a] font-semibold">
+                          {r.artist_name}
+                        </span>
+                        {r.rating !== null && (
+                          <span className="px-2 py-0.5 rounded-lg bg-[#e09f5a]/15 border border-[#e09f5a]/30 font-mono-num text-xs font-bold text-[#e09f5a]">
+                            {r.rating}
+                          </span>
                         )}
                       </div>
-                    ))}
+                      <Link
+                        to={`/releases/${r.slug}`}
+                        className="font-semibold text-sm text-[#f3efe6] hover:text-[#e09f5a] truncate block"
+                      >
+                        {r.title}
+                      </Link>
+                      <div className="text-[11px] text-[#9ca3af]">
+                        {CATEGORY_LABELS[lang][r.category as Category] || r.category}
+                        {r.release_year ? ` · ${r.release_year}` : ''}
+                      </div>
+                      {r.best_song_title && (
+                        <div className="text-[11px] text-[#5fb38e] inline-flex items-center gap-1 pt-0.5">
+                          <Trophy className="w-3 h-3 shrink-0" />
+                          <span>{r.best_song_title}</span>
+                        </div>
+                      )}
+                      {r.note && (
+                        <p className="text-xs text-[#d1d5db] bg-[#0b0c10]/60 border border-white/[0.06] rounded-lg p-2 whitespace-pre-wrap mt-1">
+                          {r.note}
+                        </p>
+                      )}
+                    </div>
                   </div>
+                  {r.rating !== null && (
+                    <RatingInteractions
+                      ownerId={profile.id}
+                      targetType="release"
+                      targetId={r.id}
+                      initialReactions={r.reactions || []}
+                      initialCommentCount={r.commentCount || 0}
+                      inlineCompact
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          )
+        ) : tab === 'search' ? (
+          searching ? (
+            <div className="py-8 flex justify-center">
+              <Loader2 className="w-5 h-5 animate-spin text-[#e09f5a]" />
+            </div>
+          ) : searchResults.length === 0 ? (
+            <div className="rounded-xl bg-[#13151c] border border-white/[0.07] p-8 text-center text-sm text-[#9ca3af]">
+              {t.noUsersFound}
+            </div>
+          ) : (
+            <div className="space-y-2.5">{searchResults.map(renderUserCard)}</div>
+          )
+        ) : (
+          (() => {
+            const rawList =
+              tab === 'friends' ? friends : tab === 'followers' ? followers : following;
+            const list = filterPeople(rawList);
+            if (list.length === 0) {
+              return (
+                <div className="rounded-2xl bg-[#13151c] border border-white/[0.07] p-8 text-center text-sm text-[#9ca3af]">
+                  {tab === 'friends'
+                    ? t.noFriendsYet
+                    : tab === 'followers'
+                      ? t.noFollowersYet
+                      : t.noFollowingYet}
+                </div>
+              );
+            }
+            return <div className="space-y-2.5">{list.map(renderUserCard)}</div>;
+          })()
+        )}
+      </div>
+
+      {/* Edit Profile Modal */}
+      {editModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-3xl bg-[#13151c] border border-white/15 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-[#e09f5a]" />
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#f3efe6]">
+                  {t.profileMenuEdit}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditModalOpen(false)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#9ca3af] hover:text-[#f3efe6] hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+              <div className="flex items-center gap-4">
+                <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#1a1d27] border border-white/15 shrink-0 flex items-center justify-center">
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={displayName || user.displayName}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="font-display text-xl font-bold text-[#e09f5a] uppercase">
+                      {(displayName || user.displayName || '?').slice(0, 1)}
+                    </span>
+                  )}
+                </div>
+                <div className="flex-1 min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-[#f3efe6] inline-flex items-center gap-1.5 cursor-pointer">
+                      <Camera className="w-3.5 h-3.5 text-[#e09f5a]" />
+                      <span>{t.uploadAvatarBtn}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void handleAvatarFile(e.target.files?.[0])}
+                      />
+                    </label>
+                    {avatarUrl && (
+                      <button
+                        type="button"
+                        disabled={deletingAvatar}
+                        onClick={() => void handleDeleteAvatar()}
+                        className="h-8 px-3 rounded-xl bg-white/[0.04] hover:bg-[#d95d4e]/20 border border-white/10 text-xs text-[#9ca3af] hover:text-[#e87c6f] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {deletingAvatar ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{t.removeAvatarBtn}</span>
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={avatarUrl.startsWith('data:') ? '' : avatarUrl}
+                    onChange={(e) => setAvatarUrl(e.target.value)}
+                    placeholder={t.avatarUrlPlaceholder}
+                    className="w-full h-9 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-xs text-[#f3efe6] placeholder:text-[#6b7280] focus:outline-none focus:border-[#e09f5a]"
+                  />
+                </div>
+              </div>
+
+              {cropFile && (
+                <AvatarCropModal
+                  file={cropFile}
+                  onClose={() => setCropFile(null)}
+                  onConfirm={handleConfirmAvatarCrop}
+                />
+              )}
+
+              <div>
+                <label className="block text-xs text-[#9ca3af] mb-1.5">{t.displayNameField}</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={60}
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs text-[#9ca3af] mb-1.5">
+                  <label>{t.bioLabel}</label>
+                  <span className="font-mono-num text-[11px] text-[#6b7280]">{bio.length}/500</span>
+                </div>
+                <textarea
+                  ref={bioRef}
+                  rows={2}
+                  maxLength={500}
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  placeholder={t.bioPlaceholder}
+                  className="w-full resize-y overflow-hidden rounded-xl bg-[#0b0c10] border border-white/10 p-3 text-sm text-[#f3efe6] placeholder:text-[#6b7280] focus:outline-none focus:border-[#e09f5a]"
+                />
+              </div>
+
+              {profileMsg && (
+                <div
+                  className={`text-xs flex items-center gap-1.5 ${
+                    profileMsg.type === 'ok' ? 'text-[#5fb38e]' : 'text-[#e87c6f]'
+                  }`}
+                >
+                  {profileMsg.type === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{profileMsg.text}</span>
                 </div>
               )}
-            </div>
-          )
-        ) : loadingSocial ? (
-          <div className="h-24 rounded-xl bg-[#0b0c10]/50 animate-pulse" />
-        ) : activeTab === 'friends' ? (
-          friends.length === 0 ? (
-            <div className="rounded-xl bg-[#0b0c10]/50 border border-dashed border-white/10 p-6 text-center text-xs sm:text-sm text-[#9ca3af]">
-              {t.noFriendsYet}
-            </div>
-          ) : (
-            <div className="space-y-2.5">{friends.map(renderUserCard)}</div>
-          )
-        ) : activeTab === 'followers' ? (
-          followers.length === 0 ? (
-            <div className="rounded-xl bg-[#0b0c10]/50 border border-dashed border-white/10 p-6 text-center text-xs sm:text-sm text-[#9ca3af]">
-              {t.noFollowersYet}
-            </div>
-          ) : (
-            <div className="space-y-2.5">{followers.map(renderUserCard)}</div>
-          )
-        ) : activeTab === 'following' ? (
-          following.length === 0 ? (
-            <div className="rounded-xl bg-[#0b0c10]/50 border border-dashed border-white/10 p-6 text-center text-xs sm:text-sm text-[#9ca3af]">
-              {t.noFollowingYet}
-            </div>
-          ) : (
-            <div className="space-y-2.5">{following.map(renderUserCard)}</div>
-          )
-        ) : searching ? (
-          <div className="py-8 flex justify-center">
-            <Loader2 className="w-5 h-5 animate-spin text-[#e09f5a]" />
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-[#d1d5db] cursor-pointer"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="px-5 py-2 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] disabled:opacity-50 text-[#0b0c10] text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  {savingProfile && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{t.saveProfileBtn}</span>
+                </button>
+              </div>
+            </form>
           </div>
-        ) : searchResults.length === 0 ? (
-          <div className="rounded-xl bg-[#0b0c10]/50 border border-dashed border-white/10 p-6 text-center text-xs sm:text-sm text-[#9ca3af]">
-            {t.noUsersFound}
-          </div>
-        ) : (
-          <div className="space-y-2.5">{searchResults.map(renderUserCard)}</div>
-        )}
-      </section>
+        </div>
+      )}
     </div>
   );
 }

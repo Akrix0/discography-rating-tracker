@@ -346,10 +346,9 @@ export function MessagesPage() {
               filteredConversations.map((c) => {
                 const isSelected = c.peer.id === activePeerId;
                 const isOnline = Boolean(onlineMap[c.peer.id]);
-                const preview = c.lastMessage
-                  ? c.lastMessage.body ||
-                    (c.lastMessage.sharedRatingTitle ? `🎵 ${c.lastMessage.sharedRatingTitle}` : '')
-                  : t.chatNoMessages;
+                const sharedTitle =
+                  c.lastMessage && !c.lastMessage.body ? c.lastMessage.sharedRatingTitle : null;
+                const previewText = c.lastMessage ? c.lastMessage.body : t.chatNoMessages;
 
                 return (
                   <button
@@ -388,7 +387,16 @@ export function MessagesPage() {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-[#9ca3af] truncate mt-0.5">{preview}</p>
+                      <p className="text-xs text-[#9ca3af] truncate mt-0.5">
+                        {sharedTitle ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Music2 className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{sharedTitle}</span>
+                          </span>
+                        ) : (
+                          previewText
+                        )}
+                      </p>
                     </div>
                   </button>
                 );

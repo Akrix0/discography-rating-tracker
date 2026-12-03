@@ -319,8 +319,9 @@ export function AddArtistModal() {
                               {cand.disambiguation || cand.source}
                             </div>
                             {cand.spotifyId && (
-                              <span className="inline-block mt-0.5 text-[10px] text-[#1DB954] font-medium">
-                                Spotify ✓
+                              <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] text-[#1DB954] font-medium">
+                                <span>Spotify</span>
+                                <Check className="w-3 h-3" />
                               </span>
                             )}
                           </div>

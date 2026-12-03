@@ -20,9 +20,121 @@ import type { UserDTO, VisibilityMode } from '../types.ts';
 
 export const SESSION_COOKIE_NAME = 'dtr_session';
 export const ADMIN_UNLOCK_COOKIE_NAME = 'dtr_admin_unlock';
+const GOOGLE_STATE_COOKIE_NAME = 'dtr_google_state';
 const SESSION_TTL_DAYS = 30;
 const MAX_EMAIL_LEN = 254;
 const MAX_PASSWORD_LEN = 256;
+
+function getGoogleOAuthConfig(req?: Request) {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
+  let redirectUri = '';
+  if (req) {
+    const protoHeader = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+    const proto = protoHeader || req.protocol || 'http';
+    const host = String(req.get('x-forwarded-host') || req.get('host') || '').trim();
+    if (host) {
+      redirectUri = `${proto}://${host}/api/auth/google/callback`;
+    }
+  }
+  return {
+    enabled: Boolean(clientId && clientSecret),
+    clientId,
+    clientSecret,
+    redirectUri,
+  };
+}
+
+function getTelegramConfig() {
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const botUsername = (process.env.TELEGRAM_BOT_USERNAME || '').trim().replace(/^@/, '');
+  const webhookSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
+  return {
+    botToken,
+    botUsername: botUsername || null,
+    webhookSecret,
+  };
+}
+
+async function sendTelegramMessage(chatId: string, text: string): Promise<boolean> {
+  if (process.env.NODE_ENV === 'test') return true;
+  const { botToken } = getTelegramConfig();
+  if (!botToken || !chatId) return false;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function handleTelegramUpdate(db: Db, update: Record<string, unknown> | null | undefined) {
+  const msg = update?.message as Record<string, unknown> | undefined;
+  const chat = msg?.chat as Record<string, unknown> | undefined;
+  const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
+  const chatId = chat?.id !== undefined && chat?.id !== null ? String(chat.id) : '';
+  if (!chatId || !text) return;
+
+  const match = text.match(/^\/start(?:@\w+)?\s+link_([a-f0-9]+)$/i);
+  if (!match) {
+    if (text.startsWith('/start')) {
+      await sendTelegramMessage(
+        chatId,
+        'Щоб прив’язати Telegram до акаунту Discography & Rating Tracker, відкрийте Налаштування в застосунку та натисніть «Підключити Telegram».'
+      );
+    }
+    return;
+  }
+
+  const rawToken = match[1];
+  const tokenHash = sha256Hex(rawToken);
+  const nowIso = new Date().toISOString();
+  await db.run('DELETE FROM telegram_link_tokens WHERE expires_at <= ?', [nowIso]);
+
+  const tokenRow = await db.get<{ user_id: number; expires_at: string }>(
+    `SELECT user_id, expires_at FROM telegram_link_tokens WHERE token_hash = ? AND expires_at > ?`,
+    [tokenHash, nowIso]
+  );
+
+  if (!tokenRow) {
+    await sendTelegramMessage(
+      chatId,
+      'Посилання для прив’язки недійсне або його термін дії минув. Згенеруйте нове в Налаштуваннях застосунку.'
+    );
+    return;
+  }
+
+  await db.run('DELETE FROM telegram_link_tokens WHERE token_hash = ?', [tokenHash]);
+
+  const otherUser = await db.get<{ id: number }>(
+    'SELECT id FROM users WHERE telegram_chat_id = ? AND id != ?',
+    [chatId, tokenRow.user_id]
+  );
+  if (otherUser) {
+    await sendTelegramMessage(
+      chatId,
+      'Цей Telegram уже прив’язано до іншого акаунту. Спочатку відв’яжіть його в Налаштуваннях.'
+    );
+    return;
+  }
+
+  await db.run(
+    `UPDATE users SET telegram_chat_id = ?, updated_at = datetime('now') WHERE id = ?`,
+    [chatId, tokenRow.user_id]
+  );
+
+  await sendTelegramMessage(
+    chatId,
+    'Telegram успішно підключено до вашого акаунту Discography & Rating Tracker! Тепер ви зможете автоматично отримувати коди для скидання пароля.'
+  );
+}
 
 declare global {
   namespace Express {
@@ -62,6 +174,9 @@ function mapUserRow(r: Record<string, unknown>): UserDTO {
     connectionsVisibility: parseVisibility(r.connections_visibility, 'everyone'),
     createdAt: String(r.created_at),
     isAdmin: isStrictAdminRow(r),
+    hasPassword: Boolean(r.password_hash),
+    googleLinked: Boolean(r.google_id),
+    telegramLinked: Boolean(r.telegram_chat_id),
   };
 }
 
@@ -205,6 +320,312 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
     res.json({ user: req.user || null });
   });
 
+  router.get('/providers', (req, res) => {
+    const google = getGoogleOAuthConfig(req);
+    const tg = getTelegramConfig();
+    res.json({
+      googleEnabled: google.enabled,
+      telegramBotUsername: tg.botUsername,
+    });
+  });
+
+  router.get('/google', (req, res) => {
+    const cfg = getGoogleOAuthConfig(req);
+    if (!cfg.enabled || !cfg.redirectUri) {
+      res.redirect('/login?oauthError=google_not_configured');
+      return;
+    }
+    const state = generateSecureToken(24);
+    res.cookie(GOOGLE_STATE_COOKIE_NAME, sha256Hex(state), cookieOptions(10 * 60 * 1000));
+    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    url.searchParams.set('client_id', cfg.clientId);
+    url.searchParams.set('redirect_uri', cfg.redirectUri);
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('scope', 'openid email profile');
+    url.searchParams.set('state', state);
+    url.searchParams.set('prompt', 'select_account');
+    res.redirect(url.toString());
+  });
+
+  router.get('/google/callback', async (req, res) => {
+    const cfg = getGoogleOAuthConfig(req);
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const cookieHash =
+      typeof req.cookies?.[GOOGLE_STATE_COOKIE_NAME] === 'string'
+        ? req.cookies[GOOGLE_STATE_COOKIE_NAME]
+        : '';
+    res.clearCookie(GOOGLE_STATE_COOKIE_NAME, { path: '/' });
+
+    if (!cfg.enabled || !cfg.redirectUri || !code || !state || !cookieHash) {
+      res.redirect('/login?oauthError=google_failed');
+      return;
+    }
+
+    const expectedBuf = Buffer.from(cookieHash, 'utf8');
+    const actualBuf = Buffer.from(sha256Hex(state), 'utf8');
+    if (
+      expectedBuf.length !== actualBuf.length ||
+      !crypto.timingSafeEqual(expectedBuf, actualBuf)
+    ) {
+      res.redirect('/login?oauthError=google_failed');
+      return;
+    }
+
+    try {
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          redirect_uri: cfg.redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+      if (!tokenRes.ok) {
+        res.redirect('/login?oauthError=google_failed');
+        return;
+      }
+      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenJson.access_token) {
+        res.redirect('/login?oauthError=google_failed');
+        return;
+      }
+
+      const infoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+      });
+      if (!infoRes.ok) {
+        res.redirect('/login?oauthError=google_failed');
+        return;
+      }
+      const info = (await infoRes.json()) as {
+        sub?: string;
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+        picture?: string;
+      };
+      const googleSub = typeof info.sub === 'string' ? info.sub.trim() : '';
+      const email = typeof info.email === 'string' ? info.email.trim().toLowerCase() : '';
+      if (!googleSub || !email) {
+        res.redirect('/login?oauthError=google_failed');
+        return;
+      }
+
+      const db = await getDbFn();
+      let userRow = await db.get<Record<string, unknown>>(
+        'SELECT * FROM users WHERE google_id = ? LIMIT 1',
+        [googleSub]
+      );
+      if (!userRow) {
+        userRow = await db.get<Record<string, unknown>>(
+          'SELECT * FROM users WHERE lower(email) = ? LIMIT 1',
+          [email]
+        );
+      }
+
+      const picture =
+        typeof info.picture === 'string' && info.picture.startsWith('https://')
+          ? info.picture
+          : null;
+
+      let userId: number;
+      if (userRow) {
+        userId = Number(userRow.id);
+        await db.run(
+          `UPDATE users
+           SET google_id = COALESCE(google_id, ?),
+               avatar_url = COALESCE(avatar_url, ?),
+               email_verified = 1,
+               updated_at = datetime('now')
+           WHERE id = ?`,
+          [googleSub, picture, userId]
+        );
+      } else {
+        const displayName = (typeof info.name === 'string' && info.name.trim()) || email.split('@')[0];
+        const clipped = displayName.slice(0, 60);
+        const ins = await db.run(
+          `INSERT INTO users (email, display_name, password_hash, email_verified, google_id, avatar_url)
+           VALUES (?, ?, '', 1, ?, ?)`,
+          [email, clipped, googleSub, picture]
+        );
+        userId = ins.lastInsertRowid;
+        const slug = await allocateUniqueUserSlug(db, clipped, userId);
+        await db.run('UPDATE users SET slug = ? WHERE id = ?', [slug, userId]);
+        if (
+          isAdminConfigured() &&
+          email === getAdminEmail() &&
+          (slug.toLowerCase() === getAdminUsername() ||
+            clipped.trim().toLowerCase() === getAdminUsername())
+        ) {
+          await db.run('UPDATE users SET is_admin = 1 WHERE id = ?', [userId]);
+        }
+      }
+
+      await createSessionForUser(db, userId, req, res);
+      res.redirect('/');
+    } catch {
+      res.redirect('/login?oauthError=google_failed');
+    }
+  });
+
+  router.post('/telegram/link-start', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const tg = getTelegramConfig();
+    if (!tg.botUsername) {
+      res.status(503).json({ error: 'Telegram-бота ще не налаштовано на сервері.' });
+      return;
+    }
+    const userId = req.user!.id;
+    const rawToken = generateSecureToken(24);
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    await db.run('DELETE FROM telegram_link_tokens WHERE user_id = ? OR expires_at <= ?', [
+      userId,
+      new Date().toISOString(),
+    ]);
+    await db.run(
+      `INSERT INTO telegram_link_tokens (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
+      [tokenHash, userId, expiresAt]
+    );
+    res.json({
+      deepLink: `https://t.me/${tg.botUsername}?start=link_${rawToken}`,
+      botUsername: tg.botUsername,
+      expiresInSec: 600,
+    });
+  });
+
+  router.post('/telegram/webhook', async (req, res) => {
+    const tg = getTelegramConfig();
+    if (!tg.webhookSecret) {
+      res.status(503).json({ error: 'Telegram webhook secret is not configured.' });
+      return;
+    }
+    const headerSecret = String(req.get('x-telegram-bot-api-secret-token') || '');
+    const a = Buffer.from(headerSecret, 'utf8');
+    const b = Buffer.from(tg.webhookSecret, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(403).json({ error: 'Invalid Telegram webhook secret.' });
+      return;
+    }
+    const db = await getDbFn();
+    await handleTelegramUpdate(db, req.body);
+    res.json({ ok: true });
+  });
+
+  router.delete('/telegram/unlink', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    await db.run(
+      `UPDATE users SET telegram_chat_id = NULL, updated_at = datetime('now') WHERE id = ?`,
+      [req.user!.id]
+    );
+    res.json({ ok: true });
+  });
+
+  router.post('/forgot-password', authRateLimit, async (req, res) => {
+    const db = await getDbFn();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (EMAIL_REGEX.test(email) && email.length <= MAX_EMAIL_LEN) {
+      const userRow = await db.get<{
+        id: number;
+        display_name: string;
+        telegram_chat_id: string | null;
+      }>(
+        `SELECT id, display_name, telegram_chat_id FROM users WHERE lower(email) = ? LIMIT 1`,
+        [email]
+      );
+      if (userRow?.telegram_chat_id) {
+        const code = String(crypto.randomInt(100000, 1000000));
+        const codeHash = sha256Hex(code);
+        const nowIso = new Date().toISOString();
+        const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+        await db.run('DELETE FROM password_reset_codes WHERE user_id = ? AND expires_at <= ?', [
+          userRow.id,
+          nowIso,
+        ]);
+        await db.run(
+          `INSERT INTO password_reset_codes (user_id, code_hash, expires_at) VALUES (?, ?, ?)`,
+          [userRow.id, codeHash, expiresAt]
+        );
+        await sendTelegramMessage(
+          String(userRow.telegram_chat_id),
+          `Код для скидання пароля (${userRow.display_name}): ${code}\nДійсний 15 хвилин. Якщо ви не надсилали запит — проігноруйте це повідомлення.`
+        );
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  router.post('/reset-password/confirm', authRateLimit, async (req, res) => {
+    const db = await getDbFn();
+    const newPassword = String(req.body?.newPassword || '');
+    const resetToken = typeof req.body?.resetToken === 'string' ? req.body.resetToken.trim() : '';
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+
+    if (newPassword.length < 8 || newPassword.length > MAX_PASSWORD_LEN) {
+      res.status(400).json({ error: 'Новий пароль повинен містити від 8 до 256 символів.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    let targetUserId: number | null = null;
+    let codeRowId: number | null = null;
+
+    if (resetToken) {
+      const tokenHash = sha256Hex(resetToken);
+      const row = await db.get<{ id: number; user_id: number }>(
+        `SELECT id, user_id FROM password_reset_codes
+         WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?
+         ORDER BY id DESC LIMIT 1`,
+        [tokenHash, nowIso]
+      );
+      if (row) {
+        targetUserId = Number(row.user_id);
+        codeRowId = Number(row.id);
+      }
+    } else {
+      if (!EMAIL_REGEX.test(email) || !/^\d{6}$/.test(code)) {
+        res.status(400).json({ error: 'Введіть коректну пошту та 6-значний код.' });
+        return;
+      }
+      const userRow = await db.get<{ id: number }>(
+        `SELECT id FROM users WHERE lower(email) = ? LIMIT 1`,
+        [email]
+      );
+      if (userRow) {
+        const row = await db.get<{ id: number }>(
+          `SELECT id FROM password_reset_codes
+           WHERE user_id = ? AND code_hash = ? AND used_at IS NULL AND expires_at > ?
+           ORDER BY id DESC LIMIT 1`,
+          [userRow.id, sha256Hex(code), nowIso]
+        );
+        if (row) {
+          targetUserId = Number(userRow.id);
+          codeRowId = Number(row.id);
+        }
+      }
+    }
+
+    if (!targetUserId || !codeRowId) {
+      res.status(401).json({ error: 'Невірний або прострочений код чи посилання відновлення.' });
+      return;
+    }
+
+    const nextHash = await hashPassword(newPassword);
+    await db.run(`UPDATE password_reset_codes SET used_at = ? WHERE id = ?`, [nowIso, codeRowId]);
+    await db.run(
+      `UPDATE users SET password_hash = ?, failed_login_attempts = 0, locked_until = NULL, updated_at = datetime('now') WHERE id = ?`,
+      [nextHash, targetUserId]
+    );
+    await db.run(`DELETE FROM sessions WHERE user_id = ?`, [targetUserId]);
+
+    res.json({ ok: true });
+  });
+
   router.post('/register', authRateLimit, async (req, res) => {
     const db = await getDbFn();
     const email = String(req.body?.email || '').trim().toLowerCase();
@@ -245,10 +666,9 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
       await db.run('UPDATE users SET is_admin = 1 WHERE id = ?', [userId]);
     }
     await createSessionForUser(db, userId, req, res);
-    const recoveryCodes = await generateRecoveryCodesForUser(db, userId);
 
     const created = await db.get<Record<string, unknown>>('SELECT * FROM users WHERE id = ?', [userId]);
-    res.status(201).json({ user: mapUserRow(created!), recoveryCodes });
+    res.status(201).json({ user: mapUserRow(created!) });
   });
 
   router.post('/login', authRateLimit, async (req, res) => {
@@ -441,7 +861,11 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
       `SELECT password_hash FROM users WHERE id = ?`,
       [userId]
     );
-    if (!row || !(await verifyPassword(currentPassword, row.password_hash))) {
+    if (!row) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+    if (row.password_hash && !(await verifyPassword(currentPassword, row.password_hash))) {
       res.status(401).json({ error: 'Невірний поточний пароль.' });
       return;
     }
@@ -510,7 +934,11 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
       `SELECT password_hash FROM users WHERE id = ?`,
       [userId]
     );
-    if (!row || !(await verifyPassword(currentPassword, row.password_hash))) {
+    if (!row) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+    if (row.password_hash && !(await verifyPassword(currentPassword, row.password_hash))) {
       res.status(401).json({ error: 'Невірний поточний пароль.' });
       return;
     }

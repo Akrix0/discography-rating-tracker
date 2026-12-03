@@ -140,6 +140,10 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction):
     next();
     return;
   }
+  if (req.path === '/auth/telegram/webhook') {
+    next();
+    return;
+  }
   const header = req.get('x-requested-with');
   if (header !== 'DiscographyTracker') {
     res.status(403).json({ error: 'Запит відхилено перевіркою безпеки (CSRF).' });

@@ -75,25 +75,39 @@ function buildFilterParams(f: FilterState, artistId: number | null): string {
 export const api = {
   // Auth
   getMe: () => request<{ user: AuthUser | null }>('/api/auth/me'),
+  getAuthProviders: () =>
+    request<{ googleEnabled: boolean; telegramBotUsername: string | null }>('/api/auth/providers'),
   login: (email: string, password: string) =>
     request<{ user: AuthUser }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
   register: (email: string, password: string, displayName: string) =>
-    request<{ user: AuthUser; recoveryCodes?: string[] }>('/api/auth/register', {
+    request<{ user: AuthUser }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email, password, displayName }),
     }),
-  regenerateRecoveryCodes: (currentPassword: string) =>
-    request<{ recoveryCodes: string[] }>('/api/auth/recovery-codes/regenerate', {
+  startTelegramLink: () =>
+    request<{ deepLink: string; botUsername: string; expiresInSec: number }>(
+      '/api/auth/telegram/link-start',
+      { method: 'POST' }
+    ),
+  unlinkTelegram: () =>
+    request<{ ok: boolean }>('/api/auth/telegram/unlink', { method: 'DELETE' }),
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean }>('/api/auth/forgot-password', {
       method: 'POST',
-      body: JSON.stringify({ currentPassword }),
+      body: JSON.stringify({ email }),
     }),
-  resetPasswordWithRecoveryCode: (email: string, recoveryCode: string, newPassword: string) =>
-    request<{ ok: boolean }>('/api/auth/reset-password', {
+  confirmPasswordReset: (payload: {
+    email?: string;
+    code?: string;
+    resetToken?: string;
+    newPassword: string;
+  }) =>
+    request<{ ok: boolean }>('/api/auth/reset-password/confirm', {
       method: 'POST',
-      body: JSON.stringify({ email, recoveryCode, newPassword }),
+      body: JSON.stringify(payload),
     }),
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ ok: boolean }>('/api/auth/password', {
@@ -582,6 +596,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getAdminReports: () => request<{ reports: ContentReportItem[] }>('/api/admin/reports'),
+  createAdminUserResetLink: (userId: number) =>
+    request<{ resetPath: string; resetToken: string; expiresAt: string }>(
+      `/api/admin/users/${userId}/reset-link`,
+      { method: 'POST' }
+    ),
   updateAdminReportStatus: (id: number, status: 'resolved' | 'dismissed') =>
     request<{ ok: boolean; id: number; status: 'resolved' | 'dismissed' }>(
       `/api/admin/reports/${id}`,

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Clock,
@@ -94,19 +94,44 @@ export function PublicBadgeShelf({ badges }: PublicBadgeShelfProps) {
 interface OwnerBadgeShelfProps {
   data: MyBadgesResponse | null;
   onUpdated: (next: MyBadgesResponse) => void;
+  externalConfigOpen?: boolean;
+  onExternalConfigChange?: (open: boolean) => void;
+  hideHeaderButton?: boolean;
 }
 
 /**
  * Own profile shelf + showcase/inventory configurator.
  * Strict secrecy: if 0 unlocked badges, renders nothing at all.
  */
-export function OwnerBadgeShelf({ data, onUpdated }: OwnerBadgeShelfProps) {
+export function OwnerBadgeShelf({
+  data,
+  onUpdated,
+  externalConfigOpen,
+  onExternalConfigChange,
+  hideHeaderButton = false,
+}: OwnerBadgeShelfProps) {
   const { lang, t } = usePreferences();
-  const [configuring, setConfiguring] = useState(false);
+  const [internalConfig, setInternalConfig] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [showBadgesDraft, setShowBadgesDraft] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+
+  const configuring = externalConfigOpen !== undefined ? externalConfigOpen : internalConfig;
+  const setConfiguring = (next: boolean) => {
+    if (onExternalConfigChange) {
+      onExternalConfigChange(next);
+    } else {
+      setInternalConfig(next);
+    }
+  };
+
+  useEffect(() => {
+    if (externalConfigOpen && data) {
+      setSelectedKeys(data.showcaseKeys);
+      setShowBadgesDraft(data.showBadges);
+    }
+  }, [externalConfigOpen, data]);
 
   if (!data || !data.hasAny || data.unlocked.length === 0) return null;
 
@@ -152,23 +177,25 @@ export function OwnerBadgeShelf({ data, onUpdated }: OwnerBadgeShelfProps) {
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => (configuring ? setConfiguring(false) : openConfig())}
-          className="px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-[#f3efe6] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-        >
-          {configuring ? (
-            <>
-              <X className="w-3.5 h-3.5" />
-              <span>{t.close}</span>
-            </>
-          ) : (
-            <>
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#e09f5a]" />
-              <span>{t.badgesConfigureBtn}</span>
-            </>
-          )}
-        </button>
+        {!hideHeaderButton && (
+          <button
+            type="button"
+            onClick={() => (configuring ? setConfiguring(false) : openConfig())}
+            className="px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-[#f3efe6] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            {configuring ? (
+              <>
+                <X className="w-3.5 h-3.5" />
+                <span>{t.close}</span>
+              </>
+            ) : (
+              <>
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#e09f5a]" />
+                <span>{t.badgesConfigureBtn}</span>
+              </>
+            )}
+          </button>
+        )}
       </div>
 
       {!configuring ? (

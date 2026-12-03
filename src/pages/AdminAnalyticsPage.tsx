@@ -11,6 +11,7 @@ import {
   Eye,
   Globe2,
   History,
+  KeyRound,
   Loader2,
   Lock,
   MessageSquare,
@@ -64,6 +65,7 @@ export function AdminAnalyticsPage() {
   const [expandedUserId, setExpandedUserId] = useState<number | null>(null);
   const [userActivityMap, setUserActivityMap] = useState<Record<number, AdminActivityItem[]>>({});
   const [loadingUserActId, setLoadingUserActId] = useState<number | null>(null);
+  const [copiedResetUserId, setCopiedResetUserId] = useState<number | null>(null);
 
   const loadAnalytics = useCallback(
     async (silent = false) => {
@@ -841,6 +843,33 @@ export function AdminAnalyticsPage() {
                       <span>{t.adminOpenProfileBtn}</span>
                       <ExternalLink className="w-3 h-3" />
                     </Link>
+
+                    <button
+                      type="button"
+                      title={lang === 'uk' ? 'Згенерувати посилання для скидання пароля' : 'Copy password reset link'}
+                      onClick={async () => {
+                        try {
+                          const res = await api.createAdminUserResetLink(u.id);
+                          await navigator.clipboard.writeText(`${window.location.origin}${res.resetPath}`);
+                          setCopiedResetUserId(u.id);
+                          window.setTimeout(() => setCopiedResetUserId(null), 3000);
+                        } catch {
+                          // ignore clipboard failure
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-[#e09f5a]/20 border border-white/10 text-[#e09f5a] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>
+                        {copiedResetUserId === u.id
+                          ? lang === 'uk'
+                            ? 'Скопійовано'
+                            : 'Copied'
+                          : lang === 'uk'
+                            ? 'Скидання'
+                            : 'Reset link'}
+                      </span>
+                    </button>
 
                     <button
                       type="button"
