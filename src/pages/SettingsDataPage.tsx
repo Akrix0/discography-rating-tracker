@@ -22,6 +22,9 @@ import {
   ChevronDown,
   ChevronUp,
   Check,
+  Bell,
+  Award,
+  Calendar,
 } from 'lucide-react';
 import { api } from '../api';
 import { useArtist } from '../context/ArtistContext';
@@ -32,6 +35,7 @@ import type {
   BlockedUserItem,
   PrivacySettings,
   PublicUserCard,
+  TelegramNotifPrefs,
   VisibilityMode,
 } from '../types';
 
@@ -986,6 +990,8 @@ function AccountSecuritySection() {
   const [tgBotUsername, setTgBotUsername] = useState<string | null>(null);
   const [tgDeepLink, setTgDeepLink] = useState<string | null>(null);
   const [tgBusy, setTgBusy] = useState(false);
+  const [tgSettingsBusy, setTgSettingsBusy] = useState(false);
+  const [tgSavedAt, setTgSavedAt] = useState(false);
   const [tgErr, setTgErr] = useState<string | null>(null);
 
   const [blockedUsers, setBlockedUsers] = useState<BlockedUserItem[]>([]);
@@ -1032,6 +1038,35 @@ function AccountSecuritySection() {
     }
   };
 
+  const tgLang: 'uk' | 'en' = user?.telegramLang === 'en' ? 'en' : 'uk';
+  const tgNotifsEnabled = user?.telegramNotificationsEnabled !== false;
+  const tgPrefs: TelegramNotifPrefs = {
+    dm: user?.telegramNotifPrefs?.dm ?? true,
+    social: user?.telegramNotifPrefs?.social ?? true,
+    comments: user?.telegramNotifPrefs?.comments ?? true,
+    badges: user?.telegramNotifPrefs?.badges ?? true,
+    weeklyDigest: user?.telegramNotifPrefs?.weeklyDigest ?? true,
+  };
+
+  const handleUpdateTelegramSettings = async (patch: {
+    telegramLang?: 'uk' | 'en';
+    telegramNotificationsEnabled?: boolean;
+    telegramNotifPrefs?: Partial<TelegramNotifPrefs>;
+  }) => {
+    setTgSettingsBusy(true);
+    setTgErr(null);
+    try {
+      await api.updateTelegramSettings(patch);
+      await refreshMe();
+      setTgSavedAt(true);
+      setTimeout(() => setTgSavedAt(false), 1800);
+    } catch (err) {
+      setTgErr(err instanceof Error ? err.message : t.errorText);
+    } finally {
+      setTgSettingsBusy(false);
+    }
+  };
+
   return (
     <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-5">
       <div className="flex items-center gap-2">
@@ -1059,16 +1094,168 @@ function AccountSecuritySection() {
         </div>
 
         {user?.telegramLinked ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={tgBusy}
-              onClick={() => void handleUnlinkTelegram()}
-              className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-[#d95d4e]/20 border border-white/10 text-xs font-medium text-[#f3efe6] hover:text-[#e87c6f] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          <div className="space-y-4">
+            {/* Bot Language Selector */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2 text-xs text-[#d1d5db]">
+                <Globe className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                <span>
+                  {lang === 'uk' ? 'Мова бота в Telegram' : 'Telegram Bot Language'}
+                </span>
+              </div>
+              <div className="inline-flex rounded-xl bg-[#13151c] border border-white/10 p-0.5">
+                {(['uk', 'en'] as const).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    disabled={tgSettingsBusy}
+                    onClick={() => void handleUpdateTelegramSettings({ telegramLang: code })}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                      tgLang === code
+                        ? 'bg-[#38bdf8]/20 text-[#7dd3fc] border border-[#38bdf8]/35'
+                        : 'text-[#9ca3af] hover:text-[#f3efe6] border border-transparent'
+                    }`}
+                  >
+                    {code === 'uk' ? 'UA' : 'EN'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Master Push Notifications Toggle */}
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#13151c]/80 border border-white/[0.06] px-3 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <Bell className="w-4 h-4 text-[#e09f5a] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#f3efe6]">
+                    {lang === 'uk' ? 'Сповіщення в Telegram' : 'Telegram Notifications'}
+                  </div>
+                  <div className="text-[11px] text-[#9ca3af]">
+                    {lang === 'uk'
+                      ? 'Отримувати сповіщення та дайджест у чат бота'
+                      : 'Receive alerts and weekly digest in bot chat'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={tgNotifsEnabled}
+                disabled={tgSettingsBusy}
+                onClick={() =>
+                  void handleUpdateTelegramSettings({
+                    telegramNotificationsEnabled: !tgNotifsEnabled,
+                  })
+                }
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                  tgNotifsEnabled
+                    ? 'bg-[#5fb38e]/30 border-[#5fb38e]/60'
+                    : 'bg-white/10 border-white/15'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                    tgNotifsEnabled
+                      ? 'translate-x-4 bg-[#7cc9a7]'
+                      : 'translate-x-0.5 bg-[#9ca3af]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Category Sub-Toggles */}
+            <div
+              className={`grid grid-cols-1 sm:grid-cols-2 gap-2 transition-opacity ${
+                tgNotifsEnabled ? 'opacity-100' : 'opacity-45 pointer-events-none'
+              }`}
             >
-              {tgBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlink className="w-3.5 h-3.5" />}
-              <span>{t.tgUnlinkBtn}</span>
-            </button>
+              {(
+                [
+                  {
+                    key: 'dm',
+                    icon: MessageSquare,
+                    labelUk: 'Особисті повідомлення',
+                    labelEn: 'Direct messages',
+                  },
+                  {
+                    key: 'social',
+                    icon: Users,
+                    labelUk: 'Підписники та друзі',
+                    labelEn: 'Followers & friends',
+                  },
+                  {
+                    key: 'comments',
+                    icon: Bell,
+                    labelUk: 'Коментарі та реакції',
+                    labelEn: 'Comments & reactions',
+                  },
+                  {
+                    key: 'badges',
+                    icon: Award,
+                    labelUk: 'Секретні бейджі',
+                    labelEn: 'Secret badges',
+                  },
+                  {
+                    key: 'weeklyDigest',
+                    icon: Calendar,
+                    labelUk: 'Тижневий дайджест',
+                    labelEn: 'Weekly digest',
+                  },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                const enabled = tgPrefs[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    disabled={tgSettingsBusy || !tgNotifsEnabled}
+                    onClick={() =>
+                      void handleUpdateTelegramSettings({
+                        telegramNotifPrefs: { [item.key]: !enabled },
+                      })
+                    }
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
+                      enabled
+                        ? 'bg-[#e09f5a]/10 border-[#e09f5a]/30 text-[#f3efe6]'
+                        : 'bg-[#13151c]/60 border-white/[0.06] text-[#9ca3af]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 truncate">
+                      <Icon className="w-3.5 h-3.5 shrink-0 text-[#e09f5a]" />
+                      <span className="truncate">{lang === 'uk' ? item.labelUk : item.labelEn}</span>
+                    </span>
+                    <span
+                      className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                        enabled
+                          ? 'bg-[#e09f5a] border-[#e09f5a] text-[#0b0c10]'
+                          : 'border-white/20 bg-transparent'
+                      }`}
+                    >
+                      {enabled && <Check className="w-3 h-3 stroke-[3]" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={tgBusy}
+                onClick={() => void handleUnlinkTelegram()}
+                className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-[#d95d4e]/20 border border-white/10 text-xs font-medium text-[#f3efe6] hover:text-[#e87c6f] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {tgBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlink className="w-3.5 h-3.5" />}
+                <span>{t.tgUnlinkBtn}</span>
+              </button>
+              {tgSavedAt && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-[#7cc9a7]">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {t.privacyAutoSaved}
+                </span>
+              )}
+            </div>
           </div>
         ) : !tgBotUsername ? (
           <p className="text-xs text-[#9ca3af]">{t.tgBotNotConfigured}</p>

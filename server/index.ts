@@ -19,7 +19,8 @@ import { createMediaRouter } from './routes/media.ts';
 import { createPlayerRouter } from './routes/player.ts';
 import { createSocialRouter } from './routes/social.ts';
 import { createTracksRouter } from './routes/tracks.ts';
-import { computeUnlockedBadges, getUserBadgesPayload, MAX_SHOWCASE_BADGES } from './services/badges.ts';
+import { checkAndNotifyNewBadges, computeUnlockedBadges, getUserBadgesPayload, MAX_SHOWCASE_BADGES } from './services/badges.ts';
+import { initTelegramBot, sendTelegramNotification } from './services/telegramBot.ts';
 import { createWsServer } from './ws.ts';
 import { searchArtistCandidates } from './services/artistSearch.ts';
 import { getJobStatus, startArtistImportJob } from './services/catalogBuilder.ts';
@@ -1858,6 +1859,9 @@ app.put('/api/songs/ratings/bulk', requireAuth, async (req, res) => {
   }
 
   res.json({ ok: true, count: normalized.length, updatedAt: now });
+  void checkAndNotifyNewBadges(db, userId, (badge) =>
+    sendTelegramNotification(db, userId, 'badges', { kind: 'badges', badge })
+  );
 });
 
 app.put('/api/songs/:id/rating', requireAuth, async (req, res) => {
@@ -1954,6 +1958,9 @@ app.put('/api/songs/:id/rating', requireAuth, async (req, res) => {
     ratedAt: now,
     updatedAt: now,
   });
+  void checkAndNotifyNewBadges(db, userId, (badge) =>
+    sendTelegramNotification(db, userId, 'badges', { kind: 'badges', badge })
+  );
 });
 
 app.put('/api/songs/:id/note', requireAuth, async (req, res) => {
@@ -2573,6 +2580,9 @@ app.put('/api/releases/:id/rating', requireAuth, async (req, res) => {
     ratedAt: now,
     updatedAt: now,
   });
+  void checkAndNotifyNewBadges(db, userId, (badge) =>
+    sendTelegramNotification(db, userId, 'badges', { kind: 'badges', badge })
+  );
 });
 
 app.get('/api/ratings/:targetType/:targetId/history', requireAuth, async (req, res) => {
@@ -3359,6 +3369,7 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
 }
 
 await getDb();
+void initTelegramBot(getDb);
 
 const server = http.createServer(app);
 createWsServer(server, getDb);

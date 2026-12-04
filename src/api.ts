@@ -33,6 +33,7 @@ import type {
   Song,
   StatsResponse,
   TasteAnalyticsResponse,
+  TelegramNotifPrefs,
   UserCompareResponse,
   UserTag,
 } from './types';
@@ -94,6 +95,15 @@ export const api = {
     ),
   unlinkTelegram: () =>
     request<{ ok: boolean }>('/api/auth/telegram/unlink', { method: 'DELETE' }),
+  updateTelegramSettings: (payload: {
+    telegramLang?: 'uk' | 'en';
+    telegramNotificationsEnabled?: boolean;
+    telegramNotifPrefs?: Partial<TelegramNotifPrefs>;
+  }) =>
+    request<{ user: AuthUser }>('/api/auth/telegram/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   forgotPassword: (email: string, lang?: 'uk' | 'en') =>
     request<{ ok: boolean }>('/api/auth/forgot-password', {
       method: 'POST',

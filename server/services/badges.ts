@@ -363,6 +363,63 @@ export async function computeUnlockedBadges(db: Db, userId: number): Promise<Unl
   return lists.flat();
 }
 
+export async function checkAndNotifyNewBadges(
+  db: Db,
+  userId: number,
+  onNewBadge: (badge: UnlockedBadge) => Promise<void> | void
+): Promise<void> {
+  try {
+    const userRow = await db.get<{
+      telegram_chat_id: string | null;
+      telegram_notifications_enabled: number | null;
+    }>(
+      `SELECT telegram_chat_id, telegram_notifications_enabled FROM users WHERE id = ? LIMIT 1`,
+      [userId]
+    );
+    if (!userRow?.telegram_chat_id || Number(userRow.telegram_notifications_enabled ?? 1) !== 1) {
+      return;
+    }
+
+    const knownRows = await db.all<{ badge_key: string }>(
+      `SELECT badge_key FROM user_known_badges WHERE user_id = ?`,
+      [userId]
+    );
+    const knownSet = new Set(knownRows.map((r) => r.badge_key));
+    const current = await computeUnlockedBadges(db, userId);
+
+    if (knownSet.size === 0) {
+      const stmts = [
+        {
+          sql: `INSERT OR IGNORE INTO user_known_badges (user_id, badge_key) VALUES (?, '__seeded__')`,
+          args: [userId],
+        },
+        ...current.map((b) => ({
+          sql: `INSERT OR IGNORE INTO user_known_badges (user_id, badge_key) VALUES (?, ?)`,
+          args: [userId, b.key],
+        })),
+      ];
+      await db.batch(stmts);
+      return;
+    }
+
+    const newlyUnlocked = current.filter((b) => !knownSet.has(b.key));
+    if (newlyUnlocked.length === 0) return;
+
+    await db.batch(
+      newlyUnlocked.map((b) => ({
+        sql: `INSERT OR IGNORE INTO user_known_badges (user_id, badge_key) VALUES (?, ?)`,
+        args: [userId, b.key],
+      }))
+    );
+
+    for (const badge of newlyUnlocked) {
+      await onNewBadge(badge);
+    }
+  } catch {
+    // Non-critical notification check
+  }
+}
+
 export async function getUserBadgesPayload(db: Db, userId: number): Promise<UserBadgesPayload> {
   const [unlocked, userRow, showcaseRows] = await Promise.all([
     computeUnlockedBadges(db, userId),

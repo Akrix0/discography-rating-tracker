@@ -494,6 +494,13 @@ async function createSchema(db: Db): Promise<void> {
       PRIMARY KEY (user_id, badge_key)
     );
 
+    CREATE TABLE IF NOT EXISTS user_known_badges (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      badge_key TEXT NOT NULL,
+      unlocked_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, badge_key)
+    );
+
     CREATE TABLE IF NOT EXISTS telegram_link_tokens (
       token_hash TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -627,6 +634,18 @@ async function createSchema(db: Db): Promise<void> {
   }
   if (!colNames.has('preferred_lang')) {
     await db.exec("ALTER TABLE users ADD COLUMN preferred_lang TEXT NOT NULL DEFAULT 'uk';");
+  }
+  if (!colNames.has('telegram_lang')) {
+    await db.exec("ALTER TABLE users ADD COLUMN telegram_lang TEXT NOT NULL DEFAULT 'uk';");
+  }
+  if (!colNames.has('telegram_notifications_enabled')) {
+    await db.exec('ALTER TABLE users ADD COLUMN telegram_notifications_enabled INTEGER NOT NULL DEFAULT 1;');
+  }
+  if (!colNames.has('telegram_notif_prefs_json')) {
+    await db.exec('ALTER TABLE users ADD COLUMN telegram_notif_prefs_json TEXT;');
+  }
+  if (!colNames.has('telegram_last_digest_at')) {
+    await db.exec('ALTER TABLE users ADD COLUMN telegram_last_digest_at TEXT;');
   }
   await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_slug ON users(slug);');
   await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id);');

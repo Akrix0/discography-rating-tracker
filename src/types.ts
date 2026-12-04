@@ -1,5 +1,13 @@
 export type VisibilityMode = 'everyone' | 'friends' | 'selected' | 'nobody';
 
+export interface TelegramNotifPrefs {
+  dm: boolean;
+  social: boolean;
+  comments: boolean;
+  badges: boolean;
+  weeklyDigest: boolean;
+}
+
 export interface AuthUser {
   id: number;
   slug: string;
@@ -15,6 +23,9 @@ export interface AuthUser {
   hasPassword?: boolean;
   googleLinked?: boolean;
   telegramLinked?: boolean;
+  telegramLang?: 'uk' | 'en';
+  telegramNotificationsEnabled?: boolean;
+  telegramNotifPrefs?: TelegramNotifPrefs;
 }
 
 export const CATEGORIES = [

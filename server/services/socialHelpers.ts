@@ -1,6 +1,7 @@
 import type express from 'express';
 import type { Db } from '../db.ts';
 import type { UserDTO, VisibilityMode } from '../types.ts';
+import { sendTelegramNotification } from './telegramBot.ts';
 
 export const REACTION_KEYS = [
   'heart',
@@ -305,4 +306,43 @@ export async function createAndPushNotification(
       },
     },
   });
+
+  if (type === 'new_message') {
+    void sendTelegramNotification(db, recipientId, 'dm', {
+      kind: 'dm',
+      actorName: actor.displayName,
+      preview: typeof metadata?.preview === 'string' ? metadata.preview : '',
+    });
+  } else if (type === 'message_reaction') {
+    void sendTelegramNotification(db, recipientId, 'dm', {
+      kind: 'dm',
+      actorName: actor.displayName,
+      reactionEmoji: typeof metadata?.emoji === 'string' ? metadata.emoji : undefined,
+      preview: typeof metadata?.preview === 'string' ? metadata.preview : '',
+    });
+  } else if (type === 'new_follower' || type === 'became_friends') {
+    void sendTelegramNotification(db, recipientId, 'social', {
+      kind: 'social',
+      actorName: actor.displayName,
+      actorSlug: actor.slug,
+      event: type,
+    });
+  } else if (
+    type === 'rating_comment' ||
+    type === 'comment_reply' ||
+    type === 'rating_reaction' ||
+    type === 'comment_reaction'
+  ) {
+    void sendTelegramNotification(db, recipientId, 'comments', {
+      kind: 'comments',
+      actorName: actor.displayName,
+      ownerSlug:
+        typeof metadata?.ownerSlug === 'string' && metadata.ownerSlug
+          ? metadata.ownerSlug
+          : String(metadata?.ownerId || recipientId),
+      event: type,
+      preview: typeof metadata?.preview === 'string' ? metadata.preview : undefined,
+      emoji: typeof metadata?.emoji === 'string' ? metadata.emoji : undefined,
+    });
+  }
 }

@@ -16,7 +16,15 @@ import {
   verifyAdminUnlockCookieValue,
   verifyPassword,
 } from '../services/security.ts';
-import type { UserDTO, VisibilityMode } from '../types.ts';
+import {
+  DEFAULT_TG_NOTIF_PREFS,
+  getTelegramConfig,
+  handleTelegramUpdate,
+  normalizeTelegramLang,
+  parseTelegramNotifPrefs,
+  sendResetCodeToTelegram,
+} from '../services/telegramBot.ts';
+import type { TelegramNotifPrefs, UserDTO, VisibilityMode } from '../types.ts';
 
 export const SESSION_COOKIE_NAME = 'dtr_session';
 export const ADMIN_UNLOCK_COOKIE_NAME = 'dtr_admin_unlock';
@@ -43,147 +51,6 @@ function getGoogleOAuthConfig(req?: Request) {
     clientSecret,
     redirectUri,
   };
-}
-
-function getTelegramConfig() {
-  const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  const botUsername = (process.env.TELEGRAM_BOT_USERNAME || '').trim().replace(/^@/, '');
-  const webhookSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
-  return {
-    botToken,
-    botUsername: botUsername || null,
-    webhookSecret,
-  };
-}
-
-function normalizeBotLang(raw: unknown): 'uk' | 'en' {
-  return String(raw || '').toLowerCase().startsWith('en') ? 'en' : 'uk';
-}
-
-function escapeTelegramHtml(raw: string): string {
-  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-const TG_MESSAGES = {
-  uk: {
-    welcome:
-      '<b>Discography &amp; Rating Tracker</b>\n\nЩоб прив’язати Telegram до свого акаунту, відкрийте <b>Налаштування → Безпека</b> на сайті та натисніть <b>«Підключити Telegram»</b>.',
-    invalidToken:
-      'Посилання для прив’язки недійсне або його термін дії минув.\n\nПоверніться в <b>Налаштування</b> на сайті та згенеруйте нове посилання.',
-    alreadyLinked:
-      'Цей Telegram уже прив’язано до іншого акаунту.\n\nСпочатку відв’яжіть його в Налаштуваннях того акаунту.',
-    linkedSuccess: (name: string) =>
-      `<b>Telegram успішно підключено!</b>\n\nАкаунт: <b>${escapeTelegramHtml(name)}</b>\nТепер ви зможете автоматично отримувати одноразові коди для відновлення пароля прямо в цей чат.`,
-    resetCode: (name: string, code: string) =>
-      `<b>Відновлення пароля</b>\n\nАкаунт: <b>${escapeTelegramHtml(name)}</b>\nВаш код (натисніть, щоб скопіювати): <code>${code}</code>\n\nКод дійсний <b>15 хвилин</b>. Якщо ви не надсилали запит — просто проігноруйте це повідомлення.`,
-  },
-  en: {
-    welcome:
-      '<b>Discography &amp; Rating Tracker</b>\n\nTo link Telegram to your account, open <b>Settings → Security</b> on the website and click <b>"Connect Telegram"</b>.',
-    invalidToken:
-      'This link token is invalid or has expired.\n\nGo back to <b>Settings</b> on the website and generate a new link.',
-    alreadyLinked:
-      'This Telegram account is already linked to another profile.\n\nUnlink it in that account’s Settings first.',
-    linkedSuccess: (name: string) =>
-      `<b>Telegram connected!</b>\n\nAccount: <b>${escapeTelegramHtml(name)}</b>\nYou will now receive one-time password reset codes directly in this chat.`,
-    resetCode: (name: string, code: string) =>
-      `<b>Password Reset</b>\n\nAccount: <b>${escapeTelegramHtml(name)}</b>\nYour code (tap to copy): <code>${code}</code>\n\nValid for <b>15 minutes</b>. If you didn’t request this, you can safely ignore this message.`,
-  },
-} as const;
-
-async function sendTelegramMessage(chatId: string, text: string): Promise<boolean> {
-  if (process.env.NODE_ENV === 'test') return true;
-  const { botToken } = getTelegramConfig();
-  if (!botToken || !chatId) return false;
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true,
-      }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-async function handleTelegramUpdate(db: Db, update: Record<string, unknown> | null | undefined) {
-  const msg = update?.message as Record<string, unknown> | undefined;
-  const chat = msg?.chat as Record<string, unknown> | undefined;
-  const from = msg?.from as Record<string, unknown> | undefined;
-  const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
-  const chatId = chat?.id !== undefined && chat?.id !== null ? String(chat.id) : '';
-  if (!chatId || !text) return;
-
-  const fallbackLang: 'uk' | 'en' = String(from?.language_code || '')
-    .toLowerCase()
-    .startsWith('uk')
-    ? 'uk'
-    : 'en';
-
-  const match = text.match(/^\/start(?:@\w+)?\s+link_([a-f0-9]+)$/i);
-  if (!match) {
-    if (text.startsWith('/start')) {
-      const linkedUser = await db.get<{ preferred_lang: string | null }>(
-        'SELECT preferred_lang FROM users WHERE telegram_chat_id = ? LIMIT 1',
-        [chatId]
-      );
-      const lang = linkedUser?.preferred_lang
-        ? normalizeBotLang(linkedUser.preferred_lang)
-        : fallbackLang;
-      await sendTelegramMessage(chatId, TG_MESSAGES[lang].welcome);
-    }
-    return;
-  }
-
-  const rawToken = match[1];
-  const tokenHash = sha256Hex(rawToken);
-  const nowIso = new Date().toISOString();
-  await db.run('DELETE FROM telegram_link_tokens WHERE expires_at <= ?', [nowIso]);
-
-  const tokenRow = await db.get<{ user_id: number; expires_at: string }>(
-    `SELECT user_id, expires_at FROM telegram_link_tokens WHERE token_hash = ? AND expires_at > ?`,
-    [tokenHash, nowIso]
-  );
-
-  if (!tokenRow) {
-    await sendTelegramMessage(chatId, TG_MESSAGES[fallbackLang].invalidToken);
-    return;
-  }
-
-  const targetUser = await db.get<{ display_name: string; preferred_lang: string | null }>(
-    'SELECT display_name, preferred_lang FROM users WHERE id = ?',
-    [tokenRow.user_id]
-  );
-  const lang = targetUser?.preferred_lang
-    ? normalizeBotLang(targetUser.preferred_lang)
-    : fallbackLang;
-
-  await db.run('DELETE FROM telegram_link_tokens WHERE token_hash = ?', [tokenHash]);
-
-  const otherUser = await db.get<{ id: number }>(
-    'SELECT id FROM users WHERE telegram_chat_id = ? AND id != ?',
-    [chatId, tokenRow.user_id]
-  );
-  if (otherUser) {
-    await sendTelegramMessage(chatId, TG_MESSAGES[lang].alreadyLinked);
-    return;
-  }
-
-  await db.run(
-    `UPDATE users SET telegram_chat_id = ?, updated_at = datetime('now') WHERE id = ?`,
-    [chatId, tokenRow.user_id]
-  );
-
-  await sendTelegramMessage(
-    chatId,
-    TG_MESSAGES[lang].linkedSuccess(targetUser?.display_name || 'User')
-  );
 }
 
 declare global {
@@ -227,6 +94,12 @@ function mapUserRow(r: Record<string, unknown>): UserDTO {
     hasPassword: Boolean(r.password_hash),
     googleLinked: Boolean(r.google_id),
     telegramLinked: Boolean(r.telegram_chat_id),
+    telegramLang: normalizeTelegramLang(r.telegram_lang),
+    telegramNotificationsEnabled:
+      r.telegram_notifications_enabled === undefined || r.telegram_notifications_enabled === null
+        ? true
+        : Number(r.telegram_notifications_enabled) === 1,
+    telegramNotifPrefs: parseTelegramNotifPrefs(r.telegram_notif_prefs_json),
   };
 }
 
@@ -530,9 +403,6 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
       return;
     }
     const userId = req.user!.id;
-    if (req.body?.lang === 'uk' || req.body?.lang === 'en') {
-      await db.run('UPDATE users SET preferred_lang = ? WHERE id = ?', [req.body.lang, userId]);
-    }
     const rawToken = generateSecureToken(24);
     const tokenHash = sha256Hex(rawToken);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
@@ -578,6 +448,65 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
     res.json({ ok: true });
   });
 
+  router.patch('/telegram/settings', requireAuth, async (req, res) => {
+    const db = await getDbFn();
+    const userId = req.user!.id;
+    const row = await db.get<Record<string, unknown>>(
+      `SELECT * FROM users WHERE id = ? LIMIT 1`,
+      [userId]
+    );
+    if (!row) {
+      res.status(404).json({ error: 'Користувача не знайдено.' });
+      return;
+    }
+
+    const nextLang =
+      req.body?.telegramLang === 'uk' || req.body?.telegramLang === 'en'
+        ? req.body.telegramLang
+        : normalizeTelegramLang(row.telegram_lang);
+
+    const nextEnabled =
+      typeof req.body?.telegramNotificationsEnabled === 'boolean'
+        ? req.body.telegramNotificationsEnabled
+          ? 1
+          : 0
+        : Number(row.telegram_notifications_enabled ?? 1);
+
+    const currentPrefs = parseTelegramNotifPrefs(row.telegram_notif_prefs_json);
+    const incomingPrefs =
+      req.body?.telegramNotifPrefs && typeof req.body.telegramNotifPrefs === 'object'
+        ? (req.body.telegramNotifPrefs as Record<string, unknown>)
+        : {};
+    const nextPrefs: TelegramNotifPrefs = {
+      dm: typeof incomingPrefs.dm === 'boolean' ? incomingPrefs.dm : currentPrefs.dm,
+      social: typeof incomingPrefs.social === 'boolean' ? incomingPrefs.social : currentPrefs.social,
+      comments:
+        typeof incomingPrefs.comments === 'boolean' ? incomingPrefs.comments : currentPrefs.comments,
+      badges: typeof incomingPrefs.badges === 'boolean' ? incomingPrefs.badges : currentPrefs.badges,
+      weeklyDigest:
+        typeof incomingPrefs.weeklyDigest === 'boolean'
+          ? incomingPrefs.weeklyDigest
+          : currentPrefs.weeklyDigest,
+    };
+
+    await db.run(
+      `UPDATE users
+       SET telegram_lang = ?,
+           telegram_notifications_enabled = ?,
+           telegram_notif_prefs_json = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`,
+      [nextLang, nextEnabled, JSON.stringify(nextPrefs), userId]
+    );
+
+    const updated = await db.get<Record<string, unknown>>('SELECT * FROM users WHERE id = ? LIMIT 1', [
+      userId,
+    ]);
+    res.json({
+      user: updated ? mapUserRow(updated) : { ...req.user!, telegramLang: nextLang, telegramNotificationsEnabled: nextEnabled === 1, telegramNotifPrefs: nextPrefs || DEFAULT_TG_NOTIF_PREFS },
+    });
+  });
+
   router.post('/forgot-password', authRateLimit, async (req, res) => {
     const db = await getDbFn();
     const email = String(req.body?.email || '').trim().toLowerCase();
@@ -586,9 +515,9 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
         id: number;
         display_name: string;
         telegram_chat_id: string | null;
-        preferred_lang: string | null;
+        telegram_lang: string | null;
       }>(
-        `SELECT id, display_name, telegram_chat_id, preferred_lang FROM users WHERE lower(email) = ? LIMIT 1`,
+        `SELECT id, display_name, telegram_chat_id, telegram_lang FROM users WHERE lower(email) = ? LIMIT 1`,
         [email]
       );
       if (userRow?.telegram_chat_id) {
@@ -604,13 +533,12 @@ export function createAuthRouter(getDbFn: () => Promise<Db>) {
           `INSERT INTO password_reset_codes (user_id, code_hash, expires_at) VALUES (?, ?, ?)`,
           [userRow.id, codeHash, expiresAt]
         );
-        const lang =
-          req.body?.lang === 'uk' || req.body?.lang === 'en'
-            ? (req.body.lang as 'uk' | 'en')
-            : normalizeBotLang(userRow.preferred_lang);
-        await sendTelegramMessage(
+        const lang = normalizeTelegramLang(userRow.telegram_lang || req.body?.lang);
+        await sendResetCodeToTelegram(
           String(userRow.telegram_chat_id),
-          TG_MESSAGES[lang].resetCode(userRow.display_name, code)
+          userRow.display_name,
+          code,
+          lang
         );
       }
     }
