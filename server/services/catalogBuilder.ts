@@ -199,7 +199,7 @@ export function parseTrackVersion(trackTitle: string, release: Pick<RawRelease, 
     .trim();
 
   const dashMatch = raw.match(
-    /^(.*?)\s+-\s+(Sped Up|Slowed Down|Slowed|Acoustic|Chill Version|Spotify Singles|Live.*|Demo|.*Remix|.*Mix|SMASHUP|Instrumental|Radio Edit|Extended.*)$/i
+    /^(.*?)\s+-\s+(Sped Up|Slowed Down|Slowed|Acoustic|Chill Version|Spotify Singles|Live.*|Demo|.*Remix|.*Mix|.*Version|SMASHUP|Instrumental|Radio Edit|Extended.*)$/i
   );
   if (dashMatch) {
     raw = dashMatch[1].trim();

@@ -673,6 +673,196 @@ async function createSchema(db: Db): Promise<void> {
        AND version_tag IS NULL
        AND primary_release_id IN (SELECT id FROM releases WHERE lower(title) LIKE '%spotify singles%')`
   );
+
+  await deduplicateDashVersionSongs(db);
+}
+
+function normalizeSongKeyPart(str: string): string {
+  return (str || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’`]/g, '')
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ')
+    .trim();
+}
+
+function isStudioMasterMixSuffix(tag: string): boolean {
+  const s = (tag || '').trim();
+  if (!s) return false;
+  if (
+    /\b(acoustic|demo|live|take\s+\d+|sped up|slowed|instrumental|mashup|smashup|karaoke|club remix|dub mix)\b/i.test(
+      s
+    )
+  ) {
+    return false;
+  }
+  return (
+    /\b(remaster(ed)?|stereo(\s+mix)?|mono(\s+mix)?|dolby\s+atmos|spatial\s+audio|anthology\s+version|naked\s+version|original\s+mix|album\s+mix|single\s+mix|giles\s+martin)\b/i.test(
+      s
+    ) ||
+    /\b(19|20)\d{2}\s+(re)?mix\b/i.test(s) ||
+    /\b(re)?mix\s+(19|20)\d{2}\b/i.test(s)
+  );
+}
+
+async function deduplicateDashVersionSongs(db: Db): Promise<void> {
+  const candidates = await db.all<{
+    id: number;
+    artist_id: number;
+    title: string;
+    spotify_id: string | null;
+    spotify_url: string | null;
+    duration_ms: number | null;
+    cover_url: string | null;
+    youtube_id: string | null;
+  }>(
+    `SELECT id, artist_id, title, spotify_id, spotify_url, duration_ms, cover_url, youtube_id
+     FROM songs
+     WHERE version_tag IS NULL AND title LIKE '% - %'`
+  );
+
+  if (candidates.length === 0) return;
+
+  const dashVersionRe =
+    /^(.*?)\s+-\s+(Sped Up|Slowed Down|Slowed|Acoustic|Chill Version|Spotify Singles|Live.*|Demo|.*Remix|.*Mix|.*Version|SMASHUP|Instrumental|Radio Edit|Extended.*)$/i;
+
+  let mergedCount = 0;
+  let normalizedCount = 0;
+
+  for (const dup of candidates) {
+    const m = dup.title.trim().match(dashVersionRe);
+    if (!m) continue;
+    const cleanTitle = m[1].trim();
+    const rawTag = m[2].trim();
+    if (!cleanTitle || !rawTag || isStudioMasterMixSuffix(rawTag)) continue;
+
+    let versionTag = rawTag;
+    if (/^sped up$/i.test(versionTag)) versionTag = 'Sped Up';
+    else if (/^slowed down$/i.test(versionTag) || /^slowed$/i.test(versionTag)) versionTag = 'Slowed Down';
+    else if (/^demo$/i.test(versionTag)) versionTag = 'Demo';
+
+    const targetKey = `${Number(dup.artist_id)}::${normalizeSongKeyPart(cleanTitle)}::${normalizeSongKeyPart(versionTag)}`;
+    const keep = await db.get<{ id: number }>(
+      `SELECT id FROM songs WHERE canonical_key = ? AND id != ?`,
+      [targetKey, Number(dup.id)]
+    );
+
+    if (keep) {
+      const keepId = Number(keep.id);
+      const dupId = Number(dup.id);
+
+      await db.run(
+        `UPDATE songs
+         SET spotify_id = COALESCE(spotify_id, ?),
+             spotify_url = COALESCE(spotify_url, ?),
+             duration_ms = COALESCE(duration_ms, ?),
+             cover_url = COALESCE(cover_url, ?),
+             youtube_id = COALESCE(youtube_id, ?)
+         WHERE id = ?`,
+        [dup.spotify_id, dup.spotify_url, dup.duration_ms, dup.cover_url, dup.youtube_id, keepId]
+      );
+
+      // Migrate user ratings & dependent records without losing any data
+      await db.run(
+        `INSERT OR IGNORE INTO song_ratings (user_id, song_id, rating, rank_order, updated_at, rated_at, criteria_json)
+         SELECT user_id, ?, rating, rank_order, updated_at, rated_at, criteria_json
+         FROM song_ratings WHERE song_id = ?`,
+        [keepId, dupId]
+      );
+      await db.run(
+        `UPDATE release_best_tracks SET song_id = ? WHERE song_id = ?`,
+        [keepId, dupId]
+      );
+      await db.run(
+        `INSERT OR IGNORE INTO notes (user_id, target_type, target_id, content_enc, updated_at)
+         SELECT user_id, target_type, ?, content_enc, updated_at
+         FROM notes WHERE target_type = 'song' AND target_id = ?`,
+        [keepId, dupId]
+      );
+      await db.run(`DELETE FROM notes WHERE target_type = 'song' AND target_id = ?`, [dupId]);
+      await db.run(
+        `UPDATE rating_comments SET target_id = ? WHERE target_type = 'song' AND target_id = ?`,
+        [keepId, dupId]
+      );
+      await db.run(
+        `INSERT OR IGNORE INTO rating_reactions (owner_id, target_type, target_id, user_id, emoji, created_at)
+         SELECT owner_id, target_type, ?, user_id, emoji, created_at
+         FROM rating_reactions WHERE target_type = 'song' AND target_id = ?`,
+        [keepId, dupId]
+      );
+      await db.run(`DELETE FROM rating_reactions WHERE target_type = 'song' AND target_id = ?`, [dupId]);
+      await db.run(
+        `UPDATE rating_history SET target_id = ? WHERE target_type = 'song' AND target_id = ?`,
+        [keepId, dupId]
+      );
+      await db.run(
+        `INSERT OR IGNORE INTO rating_tags (user_id, target_type, target_id, tag_id, created_at)
+         SELECT user_id, target_type, ?, tag_id, created_at
+         FROM rating_tags WHERE target_type = 'song' AND target_id = ?`,
+        [keepId, dupId]
+      );
+      await db.run(`DELETE FROM rating_tags WHERE target_type = 'song' AND target_id = ?`, [dupId]);
+
+      // Preserve any release_songs links where keepId isn't already linked to that release
+      const dupLinks = await db.all<{
+        release_id: number;
+        track_number: number;
+        disc_number: number;
+        track_title_on_release: string | null;
+        spotify_track_id_on_release: string | null;
+      }>(
+        `SELECT release_id, track_number, disc_number, track_title_on_release, spotify_track_id_on_release
+         FROM release_songs WHERE song_id = ?`,
+        [dupId]
+      );
+      for (const link of dupLinks) {
+        const alreadyLinked = await db.get<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM release_songs WHERE release_id = ? AND song_id = ?`,
+          [Number(link.release_id), keepId]
+        );
+        if (!alreadyLinked || Number(alreadyLinked.cnt) === 0) {
+          await db.run(
+            `INSERT OR IGNORE INTO release_songs (
+              release_id, song_id, track_number, disc_number,
+              track_title_on_release, spotify_track_id_on_release
+            ) VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+              Number(link.release_id),
+              keepId,
+              Number(link.track_number),
+              Number(link.disc_number),
+              link.track_title_on_release,
+              link.spotify_track_id_on_release,
+            ]
+          );
+        } else if (link.spotify_track_id_on_release) {
+          await db.run(
+            `UPDATE release_songs
+             SET spotify_track_id_on_release = COALESCE(spotify_track_id_on_release, ?)
+             WHERE release_id = ? AND song_id = ?`,
+            [link.spotify_track_id_on_release, Number(link.release_id), keepId]
+          );
+        }
+      }
+
+      await db.run(`DELETE FROM songs WHERE id = ?`, [dupId]);
+      mergedCount++;
+    } else {
+      await db.run(
+        `UPDATE songs SET title = ?, version_tag = ?, canonical_key = ? WHERE id = ?`,
+        [cleanTitle, versionTag, targetKey, Number(dup.id)]
+      );
+      normalizedCount++;
+    }
+  }
+
+  if (mergedCount > 0 || normalizedCount > 0) {
+    console.log(
+      `[DB] Deduplicated dash-version songs: merged=${mergedCount}, normalized=${normalizedCount}`
+    );
+  }
 }
 
 async function seedMotherMotherIfEmpty(db: Db): Promise<void> {
