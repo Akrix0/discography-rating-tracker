@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
   Bell,
@@ -20,12 +21,20 @@ import { AppleEmoji, isReactionKey } from './AppleEmoji';
 import { Tooltip } from './Tooltip';
 import { btnIcon } from './ui/buttonStyles';
 
-export function NotificationBell() {
+export function NotificationBell({
+  onUnreadCountChange,
+}: {
+  onUnreadCountChange?: (count: number) => void;
+} = {}) {
   const { user } = useAuth();
   const { t } = usePreferences();
 
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    onUnreadCountChange?.(unreadCount);
+  }, [unreadCount, onUnreadCountChange]);
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyFollowId, setBusyFollowId] = useState<number | null>(null);
@@ -444,46 +453,49 @@ export function NotificationBell() {
         </div>
       )}
 
-      {liveToast && !open && (
-        <div
-          role="status"
-          className="fixed bottom-4 right-3 left-3 sm:left-auto sm:w-88 z-50 rounded-2xl bg-[#13151c] border border-[#e09f5a]/45 shadow-2xl p-3.5 flex items-start gap-3"
-        >
-          <div className="w-8 h-8 rounded-xl bg-[#e09f5a]/20 text-[#e09f5a] flex items-center justify-center shrink-0">
-            {liveToast.type === 'became_friends' ? (
-              <HeartHandshake className="w-4 h-4 text-[#5fb38e]" />
-            ) : liveToast.type === 'new_message' || liveToast.type === 'message_reaction' ? (
-              <MessageCircle className="w-4 h-4 text-[#7fa8d9]" />
-            ) : (
-              <Bell className="w-4 h-4" />
-            )}
-          </div>
-          <Link
-            to={getNotifLink(liveToast)}
-            onClick={() => setLiveToast(null)}
-            className="min-w-0 flex-1 text-xs"
+      {liveToast &&
+        !open &&
+        createPortal(
+          <div
+            role="status"
+            className="fixed bottom-4 right-3 left-3 sm:left-auto sm:w-88 z-50 rounded-2xl bg-[#13151c] border border-[#e09f5a]/45 shadow-2xl p-3.5 flex items-start gap-3"
           >
-            <div className="font-semibold text-[#e09f5a]">{t.liveToastTitle}</div>
-            <div className="text-[#f3efe6] mt-0.5 break-words">
-              <span className="font-bold">{liveToast.actor.displayName}</span>{' '}
-              <span className="text-[#9ca3af]">{getNotifLabel(liveToast)}</span>
-              {liveToast.metadata?.emoji && isReactionKey(liveToast.metadata.emoji) && (
-                <span className="inline-flex align-middle ml-1">
-                  <AppleEmoji emoji={liveToast.metadata.emoji} size={14} />
-                </span>
+            <div className="w-8 h-8 rounded-xl bg-[#e09f5a]/20 text-[#e09f5a] flex items-center justify-center shrink-0">
+              {liveToast.type === 'became_friends' ? (
+                <HeartHandshake className="w-4 h-4 text-[#5fb38e]" />
+              ) : liveToast.type === 'new_message' || liveToast.type === 'message_reaction' ? (
+                <MessageCircle className="w-4 h-4 text-[#7fa8d9]" />
+              ) : (
+                <Bell className="w-4 h-4" />
               )}
             </div>
-          </Link>
-          <button
-            type="button"
-            onClick={() => setLiveToast(null)}
-            aria-label={t.close}
-            className="text-[#6b7280] hover:text-[#f3efe6] p-0.5 shrink-0 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+            <Link
+              to={getNotifLink(liveToast)}
+              onClick={() => setLiveToast(null)}
+              className="min-w-0 flex-1 text-xs"
+            >
+              <div className="font-semibold text-[#e09f5a]">{t.liveToastTitle}</div>
+              <div className="text-[#f3efe6] mt-0.5 break-words">
+                <span className="font-bold">{liveToast.actor.displayName}</span>{' '}
+                <span className="text-[#9ca3af]">{getNotifLabel(liveToast)}</span>
+                {liveToast.metadata?.emoji && isReactionKey(liveToast.metadata.emoji) && (
+                  <span className="inline-flex align-middle ml-1">
+                    <AppleEmoji emoji={liveToast.metadata.emoji} size={14} />
+                  </span>
+                )}
+              </div>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setLiveToast(null)}
+              aria-label={t.close}
+              className="text-[#6b7280] hover:text-[#f3efe6] p-0.5 shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

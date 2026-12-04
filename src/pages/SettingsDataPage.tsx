@@ -1,32 +1,34 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Download,
-  Upload,
-  CheckCircle2,
   AlertCircle,
-  KeyRound,
-  FileSpreadsheet,
-  Loader2,
-  Shield,
-  Trash2,
-  UserCheck,
-  Send,
-  Unlink,
-  RefreshCw,
-  Globe,
-  Users,
-  Lock,
-  Eye,
-  MessageSquare,
+  Award,
+  Bell,
+  Calendar,
+  Camera,
+  Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Check,
-  Bell,
-  Award,
-  Calendar,
+  Download,
+  Eye,
+  Globe,
+  KeyRound,
+  Loader2,
+  Lock,
+  MessageSquare,
+  Plug,
+  RefreshCw,
+  Send,
+  Shield,
+  Trash2,
+  Unlink,
+  Upload,
+  UserCheck,
+  Users,
 } from 'lucide-react';
 import { api } from '../api';
+import { AvatarCropModal } from '../components/AvatarCropModal';
 import { useArtist } from '../context/ArtistContext';
 import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
@@ -39,60 +41,57 @@ import type {
   VisibilityMode,
 } from '../types';
 
-const SAMPLE_CSV = `release_title,release_category,release_type,release_date,release_spotify_url,song_title,version_tag,duration_ms,song_spotify_url
-Demo Single,Singles,single,2026-01-01,,New Bonus Song,,195000,`;
+type SettingsTab = 'profile' | 'privacy' | 'integrations' | 'security' | 'backup';
 
-const SAMPLE_JSON = JSON.stringify(
-  {
-    releases: [
-      {
-        title: 'Custom Rare EP',
-        category: 'Other',
-        release_type: 'ep',
-        release_date: '2026-01-01',
-        tracks: [
-          {
-            title: 'Unreleased Track Example',
-            duration_ms: 210000,
-          },
-        ],
-      },
-    ],
-  },
-  null,
-  2
-);
+const VALID_TABS: SettingsTab[] = ['profile', 'privacy', 'integrations', 'security', 'backup'];
+
+function resolveTabFromLocation(search: string, hash: string): SettingsTab {
+  const fromQuery = new URLSearchParams(search).get('tab')?.toLowerCase();
+  if (fromQuery && (VALID_TABS as string[]).includes(fromQuery)) {
+    return fromQuery as SettingsTab;
+  }
+  const fromHash = hash.replace(/^#/, '').toLowerCase();
+  if (fromHash && (VALID_TABS as string[]).includes(fromHash)) {
+    return fromHash as SettingsTab;
+  }
+  return 'profile';
+}
 
 export function SettingsDataPage() {
-  const { artists, selectedArtistId, refreshArtists } = useArtist();
+  const { refreshArtists } = useArtist();
   const { user, refreshMe } = useAuth();
   const { spotifyStatus, refreshSpotifyStatus } = usePlayer();
   const { t, lang } = usePreferences();
   const location = useLocation();
-  const [disconnectingOauth, setDisconnectingOauth] = useState(false);
+  const navigate = useNavigate();
 
-  useEffect(() => {
-    if (location.hash === '#privacy') {
-      window.setTimeout(() => {
-        document.getElementById('privacy')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
-    }
-  }, [location.hash]);
-  const [targetArtistId, setTargetArtistId] = useState<number>(
-    selectedArtistId || artists[0]?.id || 1
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
+    resolveTabFromLocation(location.search, location.hash)
   );
 
-  // Account & Security state
+  useEffect(() => {
+    setActiveTab(resolveTabFromLocation(location.search, location.hash));
+  }, [location.search, location.hash]);
+
+  const handleSelectTab = (tab: SettingsTab) => {
+    setActiveTab(tab);
+    navigate({ pathname: '/settings', hash: `#${tab}` }, { replace: true });
+  };
+
+  // Profile state
   const [displayName, setDisplayName] = useState(user?.displayName || '');
+  const [bio, setBio] = useState(user?.bio || '');
   const [accountEmail, setAccountEmail] = useState(user?.email || '');
   const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [deletingAvatar, setDeletingAvatar] = useState(false);
 
   useEffect(() => {
     if (user) {
       setDisplayName(user.displayName);
+      setBio(user.bio || '');
       setAccountEmail(user.email);
     }
   }, [user]);
@@ -104,18 +103,15 @@ export function SettingsDataPage() {
   const [clientSecret, setClientSecret] = useState('');
   const [savingSpotify, setSavingSpotify] = useState(false);
   const [spotifyMsg, setSpotifyMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [disconnectingOauth, setDisconnectingOauth] = useState(false);
 
-  // Import & Backup state
-  const [format, setFormat] = useState<'json' | 'csv'>('json');
-  const [rawInput, setRawInput] = useState('');
-  const [importResult, setImportResult] = useState<string | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  // Collapsible states for Integrations cards
+  const [tgOpen, setTgOpen] = useState(true);
+  const [spotifyApiOpen, setSpotifyApiOpen] = useState(true);
+  const [spotifyOauthOpen, setSpotifyOauthOpen] = useState(true);
 
-  useEffect(() => {
-    if (selectedArtistId) setTargetArtistId(selectedArtistId);
-    else if (artists[0]?.id) setTargetArtistId(artists[0].id);
-  }, [selectedArtistId, artists]);
+  // Backup state
+  const [backupMsg, setBackupMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     api
@@ -127,128 +123,56 @@ export function SettingsDataPage() {
       .catch(() => {});
   }, []);
 
-  const handleSaveSpotify = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingSpotify(true);
-    setSpotifyMsg(null);
+  const emailChanged =
+    accountEmail.trim().toLowerCase() !== (user?.email || '').trim().toLowerCase();
+
+  const handleAvatarFile = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setProfileMsg({ type: 'err', text: t.avatarTooBigErr });
+      return;
+    }
+    setProfileMsg(null);
+    setCropFile(file);
+  };
+
+  const handleConfirmAvatarCrop = async (blob: Blob) => {
+    await api.uploadAvatar(blob);
+    await refreshMe();
+    setProfileMsg({ type: 'ok', text: t.avatarUploadedMsg });
+  };
+
+  const handleDeleteAvatar = async () => {
+    if (!user?.avatarUrl) return;
+    setDeletingAvatar(true);
+    setProfileMsg(null);
     try {
-      const res = await api.saveSpotifySettings(clientId, clientSecret);
-      setHasSpotifyApi(res.hasSpotifyApi);
-      setMaskedCid(res.spotifyClientIdMasked || null);
-      setClientId('');
-      setClientSecret('');
-      setSpotifyMsg({
-        type: 'ok',
-        text: res.hasSpotifyApi
-          ? 'Ключі Spotify Web API перевірено та збережено! Тепер усі нові виконавці та синхронізація матимуть 100% покриття Spotify.'
-          : 'Ключі Spotify Web API очищено. Працює автономний режим без ключів.',
-      });
+      await api.deleteAvatar();
+      await refreshMe();
+      setProfileMsg({ type: 'ok', text: t.avatarDeletedMsg });
     } catch (err) {
-      setSpotifyMsg({
+      setProfileMsg({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Помилка перевірки ключів',
+        text: err instanceof Error ? err.message : t.errorText,
       });
     } finally {
-      setSavingSpotify(false);
+      setDeletingAvatar(false);
     }
-  };
-
-  const handleClearSpotify = async () => {
-    setSavingSpotify(true);
-    setSpotifyMsg(null);
-    try {
-      await api.saveSpotifySettings('', '');
-      setHasSpotifyApi(false);
-      setMaskedCid(null);
-      setSpotifyMsg({ type: 'ok', text: 'Ключі Spotify Web API видалено.' });
-    } finally {
-      setSavingSpotify(false);
-    }
-  };
-
-  const handleImportCatalog = async () => {
-    setImportResult(null);
-    setImportError(null);
-    try {
-      const res = await api.importCatalog(targetArtistId, format, rawInput);
-      setImportResult(
-        `Успішно імпортовано! Додано релізів: ${res.addedReleases}, нових пісень: ${res.addedSongs}, зв’язків: ${res.linkedTracks}.`
-      );
-      setRawInput('');
-      await refreshArtists();
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'Помилка імпорту');
-    }
-  };
-
-  const handleFileUpload = (file: File | undefined) => {
-    if (!file) return;
-    setFormat(file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json');
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setRawInput(reader.result);
-    };
-    reader.readAsText(file);
-  };
-
-  const handleExportBackup = async () => {
-    const data = await api.exportUserData();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `discography-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setBackupMsg(
-      lang === 'uk'
-        ? 'Резервну копію оцінок і нотаток усіх виконавців збережено у файл.'
-        : 'Ratings and notes backup downloaded as JSON.'
-    );
-  };
-
-  const handleRestoreBackup = (file: File | undefined) => {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const parsed = JSON.parse(String(reader.result));
-        const res = await api.importUserData(parsed);
-        setBackupMsg(
-          lang === 'uk'
-            ? `Відновлено оцінок: ${res.restoredRatings}, нотаток: ${res.restoredNotes}.`
-            : `Restored ratings: ${res.restoredRatings}, notes: ${res.restoredNotes}.`
-        );
-        await refreshArtists();
-      } catch (err) {
-        setBackupMsg(
-          err instanceof Error
-            ? err.message
-            : lang === 'uk'
-              ? 'Не вдалося прочитати файл'
-              : 'Failed to read backup file'
-        );
-      }
-    };
-    reader.readAsText(file);
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProfile(true);
     setProfileMsg(null);
-    const emailChanged =
-      accountEmail.trim().toLowerCase() !== (user?.email || '').trim().toLowerCase();
     try {
       await api.updateProfile({
         displayName,
+        bio,
         email: accountEmail,
-        ...(newPassword || emailChanged ? { currentPassword } : {}),
-        ...(newPassword ? { newPassword } : {}),
+        ...(emailChanged ? { currentPassword } : {}),
       });
       await refreshMe();
       setCurrentPassword('');
-      setNewPassword('');
       setProfileMsg({ type: 'ok', text: t.profileUpdated });
     } catch (err) {
       setProfileMsg({
@@ -265,8 +189,115 @@ export function SettingsDataPage() {
     }
   };
 
+  const handleSaveSpotify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSpotify(true);
+    setSpotifyMsg(null);
+    try {
+      const res = await api.saveSpotifySettings(clientId, clientSecret);
+      setHasSpotifyApi(res.hasSpotifyApi);
+      setMaskedCid(res.spotifyClientIdMasked || null);
+      setClientId('');
+      setClientSecret('');
+      setSpotifyMsg({
+        type: 'ok',
+        text: res.hasSpotifyApi
+          ? lang === 'uk'
+            ? 'Ключі Spotify Web API перевірено та збережено!'
+            : 'Spotify Web API keys verified and saved!'
+          : lang === 'uk'
+            ? 'Ключі Spotify Web API очищено.'
+            : 'Spotify Web API keys cleared.',
+      });
+    } catch (err) {
+      setSpotifyMsg({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : lang === 'uk'
+              ? 'Помилка перевірки ключів'
+              : 'Key verification error',
+      });
+    } finally {
+      setSavingSpotify(false);
+    }
+  };
+
+  const handleClearSpotify = async () => {
+    setSavingSpotify(true);
+    setSpotifyMsg(null);
+    try {
+      await api.saveSpotifySettings('', '');
+      setHasSpotifyApi(false);
+      setMaskedCid(null);
+      setSpotifyMsg({
+        type: 'ok',
+        text: lang === 'uk' ? 'Ключі Spotify Web API видалено.' : 'Spotify Web API keys removed.',
+      });
+    } finally {
+      setSavingSpotify(false);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    const data = await api.exportUserData();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `discography-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupMsg({
+      type: 'ok',
+      text:
+        lang === 'uk'
+          ? 'Резервну копію оцінок і нотаток усіх виконавців збережено у файл.'
+          : 'Ratings and notes backup downloaded as JSON.',
+    });
+  };
+
+  const handleRestoreBackup = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        const res = await api.importUserData(parsed);
+        setBackupMsg({
+          type: 'ok',
+          text:
+            lang === 'uk'
+              ? `Відновлено оцінок: ${res.restoredRatings}, нотаток: ${res.restoredNotes}.`
+              : `Restored ratings: ${res.restoredRatings}, notes: ${res.restoredNotes}.`,
+        });
+        await refreshArtists();
+      } catch (err) {
+        setBackupMsg({
+          type: 'err',
+          text:
+            err instanceof Error
+              ? err.message
+              : lang === 'uk'
+                ? 'Не вдалося прочитати файл'
+                : 'Failed to read backup file',
+        });
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const tabItems: { key: SettingsTab; label: string; Icon: typeof UserCheck }[] = [
+    { key: 'profile', label: lang === 'uk' ? 'Профіль' : 'Profile', Icon: UserCheck },
+    { key: 'privacy', label: lang === 'uk' ? 'Конфіденційність' : 'Privacy', Icon: Lock },
+    { key: 'integrations', label: lang === 'uk' ? 'Інтеграції' : 'Integrations', Icon: Plug },
+    { key: 'security', label: lang === 'uk' ? 'Безпека' : 'Security', Icon: Shield },
+    { key: 'backup', label: lang === 'uk' ? 'Резервна копія' : 'Backup', Icon: Download },
+  ];
+
   return (
-    <div className="space-y-8 max-w-4xl">
+    <div className="space-y-6 max-w-5xl mx-auto">
       <div>
         <h1 className="font-display text-xl sm:text-2xl lg:text-3xl font-bold text-[#f3efe6] break-words">
           {t.settingsTitle}
@@ -274,379 +305,491 @@ export function SettingsDataPage() {
         <p className="text-xs sm:text-sm text-[#9ca3af] mt-1">{t.settingsSub}</p>
       </div>
 
-      {/* Account & Security */}
-      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-2">
-            <UserCheck className="w-5 h-5 text-[#e09f5a] shrink-0" />
-            <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">{t.accountSectionTitle}</h2>
-          </div>
-          <Link
-            to="/profile"
-            className="text-xs font-semibold text-[#e09f5a] hover:underline"
-          >
-            {t.manageProfileFromSettings}
-          </Link>
-        </div>
-
-        <form onSubmit={handleSaveProfile} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs text-[#9ca3af] mb-1">{t.displayNameField}</label>
-            <input
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-[#9ca3af] mb-1">{t.emailField}</label>
-            <input
-              type="email"
-              value={accountEmail}
-              onChange={(e) => setAccountEmail(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs text-[#9ca3af] mb-1">{t.currentPassField}</label>
-            <input
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs text-[#9ca3af] mb-1">{t.newPassField}</label>
-            <input
-              type="password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder={t.newPassPlaceholder}
-              className="w-full h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
-            />
-          </div>
-
-          <div className="sm:col-span-2 flex items-center gap-3">
-            <button
-              type="submit"
-              disabled={savingProfile}
-              className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] disabled:opacity-50 text-[#0b0c10] text-sm font-bold inline-flex items-center gap-2 transition-colors"
-            >
-              {savingProfile && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{t.saveProfileBtn}</span>
-            </button>
-          </div>
-        </form>
-
-        {profileMsg && (
-          <div
-            className={`text-xs flex items-center gap-2 ${
-              profileMsg.type === 'ok' ? 'text-[#5fb38e]' : 'text-[#e87c6f]'
-            }`}
-          >
-            {profileMsg.type === 'ok' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0" />
-            )}
-            <span>{profileMsg.text}</span>
-          </div>
-        )}
-      </section>
-
-      <PrivacySettingsSection />
-
-      {/* Optional Spotify Web API Keys */}
-      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-[#1DB954] shrink-0" />
-            <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
-              {t.spotifySectionTitle}
-            </h2>
-          </div>
-          <span
-            className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
-              hasSpotifyApi
-                ? 'bg-[#5fb38e]/15 text-[#7cc9a7] border-[#5fb38e]/35'
-                : 'bg-white/5 text-[#9ca3af] border-white/10'
-            }`}
-          >
-            {hasSpotifyApi ? t.spotifyConnected(maskedCid || '') : t.spotifyOfflineMode}
-          </span>
-        </div>
-
-        <p className="text-sm text-[#9ca3af] leading-relaxed">{t.spotifyApiDesc}</p>
-        <ol className="text-xs text-[#9ca3af] list-decimal list-inside space-y-1 bg-[#0b0c10]/60 rounded-xl p-3.5 border border-white/[0.06]">
-          <li>
-            <a
-              href="https://developer.spotify.com/dashboard"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[#1DB954] hover:underline mr-1 break-all sm:break-normal"
-            >
-              developer.spotify.com/dashboard
-            </a>
-            — {t.spotifyStep1}
-          </li>
-          <li>{t.spotifyStep2}</li>
-          <li>{t.spotifyStep3}</li>
-        </ol>
-
-        <form onSubmit={handleSaveSpotify} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <input
-            type="text"
-            value={clientId}
-            onChange={(e) => setClientId(e.target.value)}
-            placeholder="Spotify Client ID"
-            className="h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#1DB954]"
-          />
-          <input
-            type="password"
-            value={clientSecret}
-            onChange={(e) => setClientSecret(e.target.value)}
-            placeholder="Spotify Client Secret"
-            className="h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#1DB954]"
-          />
-          <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
-            <button
-              type="submit"
-              disabled={savingSpotify || !clientId.trim() || !clientSecret.trim()}
-              className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#1DB954] hover:bg-[#1aa34a] disabled:opacity-40 text-[#0b0c10] text-sm font-bold inline-flex items-center gap-2 transition-colors"
-            >
-              {savingSpotify && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{t.verifySaveKeys}</span>
-            </button>
-            {hasSpotifyApi && (
+      {/* Mobile & Tablet Horizontal Scrollable Tabs (< lg) */}
+      <div className="lg:hidden -mx-1 px-1 overflow-x-auto pb-1">
+        <div role="tablist" aria-label={t.settingsTitle} className="flex items-center gap-1.5 min-w-max">
+          {tabItems.map((item) => {
+            const Icon = item.Icon;
+            const isActive = activeTab === item.key;
+            return (
               <button
+                key={item.key}
                 type="button"
-                onClick={handleClearSpotify}
-                className="px-4 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-xs text-[#d1d5db]"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => handleSelectTab(item.key)}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition-all cursor-pointer shrink-0 ${
+                  isActive
+                    ? 'bg-[#e09f5a]/15 text-[#f3efe6] border-[#e09f5a]/50 shadow-sm'
+                    : 'bg-[#13151c] text-[#9ca3af] border-white/[0.08] hover:text-[#f3efe6] hover:border-white/20'
+                }`}
               >
-                {t.clearKeys}
+                <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#e09f5a]' : ''}`} />
+                <span>{item.label}</span>
               </button>
-            )}
-          </div>
-        </form>
+            );
+          })}
+        </div>
+      </div>
 
-        {spotifyMsg && (
-          <div
-            className={`text-xs flex items-center gap-2 ${
-              spotifyMsg.type === 'ok' ? 'text-[#5fb38e]' : 'text-[#e87c6f]'
-            }`}
+      <div className="flex flex-col lg:flex-row lg:items-start gap-6">
+        {/* Desktop Left Sidebar Tabs (lg+) */}
+        <aside className="hidden lg:block w-56 shrink-0 sticky top-16">
+          <nav
+            role="tablist"
+            aria-label={t.settingsTitle}
+            className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-2 space-y-1"
           >
-            {spotifyMsg.type === 'ok' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0" />
-            )}
-            <span>{spotifyMsg.text}</span>
-          </div>
-        )}
-      </section>
-
-      {/* Spotify Web Playback SDK (OAuth User Login) */}
-      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-[#1DB954] shrink-0" />
-            <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
-              {t.spotifyOauthTitle}
-            </h2>
-          </div>
-
-          {spotifyStatus?.connected && (
-            <span
-              className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                spotifyStatus.isPremium
-                  ? 'bg-[#1DB954]/15 text-[#1DB954] border-[#1DB954]/35'
-                  : 'bg-[#e09f5a]/15 text-[#e09f5a] border-[#e09f5a]/35'
-              }`}
-            >
-              {spotifyStatus.isPremium ? t.spotifyOauthPremiumBadge : t.spotifyOauthFreeBadge}
-            </span>
-          )}
-        </div>
-
-        <p className="text-sm text-[#9ca3af] leading-relaxed">{t.spotifyOauthDesc}</p>
-
-        <div className="rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-3 space-y-1">
-          <div className="text-xs text-[#9ca3af]">{t.spotifyOauthRedirectLabel}</div>
-          <code className="block text-xs text-[#e09f5a] break-all select-all">
-            {spotifyStatus?.redirectUri || `${window.location.origin}/api/player/spotify/callback`}
-          </code>
-        </div>
-
-        {!spotifyStatus?.configured && !hasSpotifyApi ? (
-          <p className="text-xs text-[#e09f5a]">{t.spotifyOauthNeedKeys}</p>
-        ) : (
-          <div className="flex flex-wrap items-center gap-3">
-            {spotifyStatus?.connected ? (
-              <>
-                <span className="text-xs text-[#d1d5db]">
-                  {t.spotifyOauthConnectedBadge}: <strong>{spotifyStatus.displayName || 'Spotify'}</strong>
-                </span>
+            {tabItems.map((item) => {
+              const Icon = item.Icon;
+              const isActive = activeTab === item.key;
+              return (
                 <button
+                  key={item.key}
                   type="button"
-                  disabled={disconnectingOauth}
-                  onClick={async () => {
-                    setDisconnectingOauth(true);
-                    try {
-                      await api.disconnectSpotifyOAuth();
-                      await refreshSpotifyStatus();
-                    } finally {
-                      setDisconnectingOauth(false);
-                    }
-                  }}
-                  className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-[#f3efe6] inline-flex items-center gap-2"
-                >
-                  {disconnectingOauth && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{t.spotifyOauthDisconnectBtn}</span>
-                </button>
-              </>
-            ) : (
-              <a
-                href="/api/player/spotify/connect"
-                className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#1DB954] hover:bg-[#1aa34a] text-[#0b0c10] text-sm font-bold inline-flex items-center gap-2 transition-colors"
-              >
-                <span>{t.spotifyOauthConnectBtn}</span>
-              </a>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* Multi-Artist Backup */}
-      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <Download className="w-5 h-5 text-[#5fb38e] shrink-0" />
-          <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">{t.backupTitle}</h2>
-        </div>
-        <p className="text-sm text-[#9ca3af]">{t.backupDesc}</p>
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={handleExportBackup}
-            className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#5fb38e]/15 hover:bg-[#5fb38e]/25 border border-[#5fb38e]/40 text-sm font-medium text-[#7cc9a7] inline-flex items-center gap-2"
-          >
-            <Download className="w-4 h-4" />
-            {t.exportJson}
-          </button>
-
-          <label className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-sm font-medium text-[#f3efe6] inline-flex items-center gap-2 cursor-pointer">
-            <Upload className="w-4 h-4" />
-            <span>{t.restoreJson}</span>
-            <input
-              type="file"
-              accept=".json"
-              className="hidden"
-              onChange={(e) => handleRestoreBackup(e.target.files?.[0])}
-            />
-          </label>
-        </div>
-        {backupMsg && <p className="text-xs text-[#5fb38e]">{backupMsg}</p>}
-      </section>
-
-      {/* Manual JSON/CSV Import into selected artist */}
-      <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div className="flex items-center gap-2">
-            <FileSpreadsheet className="w-5 h-5 text-[#e09f5a] shrink-0" />
-            <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">{t.manualImportTitle}</h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <select
-              aria-label={t.artistLabel}
-              value={targetArtistId}
-              onChange={(e) => setTargetArtistId(Number(e.target.value))}
-              className="h-8 px-2.5 rounded-lg bg-[#0b0c10] border border-white/10 text-xs text-[#f3efe6] max-w-[165px] sm:max-w-[240px] truncate"
-            >
-              {artists.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-
-            <div className="inline-flex rounded-xl bg-[#0b0c10] p-1 border border-white/[0.08]">
-              {(['json', 'csv'] as const).map((fmt) => (
-                <button
-                  key={fmt}
-                  type="button"
-                  onClick={() => setFormat(fmt)}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold uppercase ${
-                    format === fmt ? 'bg-[#d95d4e] text-white' : 'text-[#9ca3af]'
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => handleSelectTab(item.key)}
+                  className={`w-full px-3 py-2.5 rounded-xl text-xs sm:text-[13px] font-semibold flex items-center gap-2.5 border text-left transition-all cursor-pointer ${
+                    isActive
+                      ? 'bg-[#e09f5a]/15 text-[#f3efe6] border-[#e09f5a]/45'
+                      : 'text-[#9ca3af] border-transparent hover:text-[#f3efe6] hover:bg-white/[0.05]'
                   }`}
                 >
-                  {fmt}
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#e09f5a]' : ''}`} />
+                  <span className="truncate">{item.label}</span>
                 </button>
-              ))}
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Active Tab Panel */}
+        <div role="tabpanel" className="flex-1 min-w-0 space-y-5">
+          {activeTab === 'profile' && (
+            <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-5">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2">
+                  <UserCheck className="w-5 h-5 text-[#e09f5a] shrink-0" />
+                  <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
+                    {t.accountSectionTitle}
+                  </h2>
+                </div>
+                <Link
+                  to="/profile"
+                  className="text-xs font-semibold text-[#e09f5a] hover:underline"
+                >
+                  {lang === 'uk' ? 'Відкрити профіль →' : 'Open profile →'}
+                </Link>
+              </div>
+
+              {/* Avatar Controls */}
+              <div className="flex flex-wrap items-center gap-4 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-3.5">
+                {user?.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.displayName}
+                    className="w-14 h-14 rounded-2xl object-cover border border-white/15 shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-2xl bg-[#d95d4e]/20 text-[#d95d4e] text-lg font-bold flex items-center justify-center uppercase border border-[#d95d4e]/35 shrink-0">
+                    {(user?.displayName || displayName || 'U').slice(0, 1)}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="h-8 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-[#f3efe6] inline-flex items-center gap-1.5 cursor-pointer">
+                    <Camera className="w-3.5 h-3.5 text-[#e09f5a]" />
+                    <span>{t.uploadAvatarBtn}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleAvatarFile(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+
+                  {user?.avatarUrl && (
+                    <button
+                      type="button"
+                      disabled={deletingAvatar}
+                      onClick={() => void handleDeleteAvatar()}
+                      className="h-8 px-3 rounded-xl bg-white/[0.04] hover:bg-[#d95d4e]/20 border border-white/10 text-xs text-[#9ca3af] hover:text-[#e87c6f] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {deletingAvatar ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>{t.removeAvatarBtn}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {cropFile && (
+                <AvatarCropModal
+                  file={cropFile}
+                  onClose={() => setCropFile(null)}
+                  onConfirm={handleConfirmAvatarCrop}
+                />
+              )}
+
+              <form onSubmit={handleSaveProfile} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#9ca3af] mb-1">
+                      {t.displayNameField}
+                    </label>
+                    <input
+                      type="text"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#9ca3af] mb-1">{t.emailField}</label>
+                    <input
+                      type="email"
+                      value={accountEmail}
+                      onChange={(e) => setAccountEmail(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-[#9ca3af] mb-1">{t.bioLabel}</label>
+                  <textarea
+                    rows={3}
+                    maxLength={280}
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    placeholder={t.bioPlaceholder}
+                    className="w-full rounded-xl bg-[#0b0c10] border border-white/10 px-3 py-2 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a] resize-y"
+                  />
+                </div>
+
+                {emailChanged && (
+                  <div>
+                    <label className="block text-xs text-[#9ca3af] mb-1">
+                      {t.currentPassField}
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full sm:max-w-xs h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] disabled:opacity-50 text-[#0b0c10] text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    {savingProfile && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>{t.saveProfileBtn}</span>
+                  </button>
+                </div>
+              </form>
+
+              {profileMsg && (
+                <div
+                  className={`text-xs flex items-center gap-2 ${
+                    profileMsg.type === 'ok' ? 'text-[#5fb38e]' : 'text-[#e87c6f]'
+                  }`}
+                >
+                  {profileMsg.type === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{profileMsg.text}</span>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === 'privacy' && <PrivacySettingsSection />}
+
+          {activeTab === 'integrations' && (
+            <div className="space-y-4">
+              {/* Telegram Bot Integration */}
+              <TelegramIntegrationCard
+                isOpen={tgOpen}
+                onToggle={() => setTgOpen((v) => !v)}
+              />
+
+              {/* Spotify Web API Keys */}
+              <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setSpotifyApiOpen((v) => !v)}
+                  aria-expanded={spotifyApiOpen}
+                  className="w-full p-4 sm:p-5 flex items-center justify-between gap-2 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <KeyRound className="w-5 h-5 text-[#1DB954] shrink-0" />
+                    <h2 className="font-display text-sm sm:text-base font-bold text-[#f3efe6] truncate">
+                      {t.spotifySectionTitle}
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        hasSpotifyApi
+                          ? 'bg-[#5fb38e]/15 text-[#7cc9a7] border-[#5fb38e]/35'
+                          : 'bg-white/5 text-[#9ca3af] border-white/10'
+                      }`}
+                    >
+                      {hasSpotifyApi ? t.spotifyConnected(maskedCid || '') : t.spotifyOfflineMode}
+                    </span>
+                    {spotifyApiOpen ? (
+                      <ChevronUp className="w-4 h-4 text-[#9ca3af]" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-[#9ca3af]" />
+                    )}
+                  </div>
+                </button>
+
+                {spotifyApiOpen && (
+                  <div className="px-4 sm:px-5 pb-5 pt-1 border-t border-white/[0.06] space-y-4">
+                    <p className="text-xs sm:text-sm text-[#9ca3af] leading-relaxed">
+                      {t.spotifyApiDesc}
+                    </p>
+                    <ol className="text-xs text-[#9ca3af] list-decimal list-inside space-y-1 bg-[#0b0c10]/60 rounded-xl p-3.5 border border-white/[0.06]">
+                      <li>
+                        <a
+                          href="https://developer.spotify.com/dashboard"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#1DB954] hover:underline mr-1 break-all sm:break-normal"
+                        >
+                          developer.spotify.com/dashboard
+                        </a>
+                        — {t.spotifyStep1}
+                      </li>
+                      <li>{t.spotifyStep2}</li>
+                      <li>{t.spotifyStep3}</li>
+                    </ol>
+
+                    <form
+                      onSubmit={handleSaveSpotify}
+                      className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                    >
+                      <input
+                        type="text"
+                        value={clientId}
+                        onChange={(e) => setClientId(e.target.value)}
+                        placeholder="Spotify Client ID"
+                        className="h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#1DB954]"
+                      />
+                      <input
+                        type="password"
+                        value={clientSecret}
+                        onChange={(e) => setClientSecret(e.target.value)}
+                        placeholder="Spotify Client Secret"
+                        className="h-10 px-3 rounded-xl bg-[#0b0c10] border border-white/10 text-sm text-[#f3efe6] focus:outline-none focus:border-[#1DB954]"
+                      />
+                      <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
+                        <button
+                          type="submit"
+                          disabled={savingSpotify || !clientId.trim() || !clientSecret.trim()}
+                          className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#1DB954] hover:bg-[#1aa34a] disabled:opacity-40 text-[#0b0c10] text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
+                        >
+                          {savingSpotify && <Loader2 className="w-4 h-4 animate-spin" />}
+                          <span>{t.verifySaveKeys}</span>
+                        </button>
+                        {hasSpotifyApi && (
+                          <button
+                            type="button"
+                            onClick={handleClearSpotify}
+                            className="px-4 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] text-xs text-[#d1d5db] cursor-pointer"
+                          >
+                            {t.clearKeys}
+                          </button>
+                        )}
+                      </div>
+                    </form>
+
+                    {spotifyMsg && (
+                      <div
+                        className={`text-xs flex items-center gap-2 ${
+                          spotifyMsg.type === 'ok' ? 'text-[#5fb38e]' : 'text-[#e87c6f]'
+                        }`}
+                      >
+                        {spotifyMsg.type === 'ok' ? (
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{spotifyMsg.text}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              {/* Spotify Web Playback SDK (OAuth User Login) */}
+              <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setSpotifyOauthOpen((v) => !v)}
+                  aria-expanded={spotifyOauthOpen}
+                  className="w-full p-4 sm:p-5 flex items-center justify-between gap-2 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <KeyRound className="w-5 h-5 text-[#1DB954] shrink-0" />
+                    <h2 className="font-display text-sm sm:text-base font-bold text-[#f3efe6] truncate">
+                      {t.spotifyOauthTitle}
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {spotifyStatus?.connected ? (
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                          spotifyStatus.isPremium
+                            ? 'bg-[#1DB954]/15 text-[#1DB954] border-[#1DB954]/35'
+                            : 'bg-[#e09f5a]/15 text-[#e09f5a] border-[#e09f5a]/35'
+                        }`}
+                      >
+                        {spotifyStatus.isPremium
+                          ? t.spotifyOauthPremiumBadge
+                          : t.spotifyOauthFreeBadge}
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/5 text-[#9ca3af] border border-white/10">
+                        {lang === 'uk' ? 'Не підключено' : 'Not connected'}
+                      </span>
+                    )}
+                    {spotifyOauthOpen ? (
+                      <ChevronUp className="w-4 h-4 text-[#9ca3af]" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-[#9ca3af]" />
+                    )}
+                  </div>
+                </button>
+
+                {spotifyOauthOpen && (
+                  <div className="px-4 sm:px-5 pb-5 pt-1 border-t border-white/[0.06] space-y-4">
+                    <p className="text-xs sm:text-sm text-[#9ca3af] leading-relaxed">
+                      {t.spotifyOauthDesc}
+                    </p>
+
+                    <div className="rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-3 space-y-1">
+                      <div className="text-xs text-[#9ca3af]">{t.spotifyOauthRedirectLabel}</div>
+                      <code className="block text-xs text-[#e09f5a] break-all select-all">
+                        {spotifyStatus?.redirectUri ||
+                          `${window.location.origin}/api/player/spotify/callback`}
+                      </code>
+                    </div>
+
+                    {!spotifyStatus?.configured && !hasSpotifyApi ? (
+                      <p className="text-xs text-[#e09f5a]">{t.spotifyOauthNeedKeys}</p>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-3">
+                        {spotifyStatus?.connected ? (
+                          <>
+                            <span className="text-xs text-[#d1d5db]">
+                              {t.spotifyOauthConnectedBadge}:{' '}
+                              <strong>{spotifyStatus.displayName || 'Spotify'}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              disabled={disconnectingOauth}
+                              onClick={async () => {
+                                setDisconnectingOauth(true);
+                                try {
+                                  await api.disconnectSpotifyOAuth();
+                                  await refreshSpotifyStatus();
+                                } finally {
+                                  setDisconnectingOauth(false);
+                                }
+                              }}
+                              className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-[#f3efe6] inline-flex items-center gap-2 cursor-pointer"
+                            >
+                              {disconnectingOauth && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                              <span>{t.spotifyOauthDisconnectBtn}</span>
+                            </button>
+                          </>
+                        ) : (
+                          <a
+                            href="/api/player/spotify/connect"
+                            className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#1DB954] hover:bg-[#1aa34a] text-[#0b0c10] text-sm font-bold inline-flex items-center gap-2 transition-colors"
+                          >
+                            <span>{t.spotifyOauthConnectBtn}</span>
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
             </div>
-          </div>
+          )}
+
+          {activeTab === 'security' && <SecuritySettingsSection />}
+
+          {activeTab === 'backup' && (
+            <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-4">
+              <div className="flex items-center gap-2">
+                <Download className="w-5 h-5 text-[#5fb38e] shrink-0" />
+                <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
+                  {t.backupTitle}
+                </h2>
+              </div>
+              <p className="text-xs sm:text-sm text-[#9ca3af]">{t.backupDesc}</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-[#5fb38e]/15 hover:bg-[#5fb38e]/25 border border-[#5fb38e]/40 text-sm font-medium text-[#7cc9a7] inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{t.exportJson}</span>
+                </button>
+
+                <label className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-sm font-medium text-[#f3efe6] inline-flex items-center gap-2 cursor-pointer">
+                  <Upload className="w-4 h-4" />
+                  <span>{t.restoreJson}</span>
+                  <input
+                    type="file"
+                    accept=".json"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleRestoreBackup(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              {backupMsg && (
+                <div
+                  className={`text-xs flex items-center gap-2 ${
+                    backupMsg.type === 'ok' ? 'text-[#5fb38e]' : 'text-[#e87c6f]'
+                  }`}
+                >
+                  {backupMsg.type === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{backupMsg.text}</span>
+                </div>
+              )}
+            </section>
+          )}
         </div>
-
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <label className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[#f3efe6] cursor-pointer inline-flex items-center gap-1.5">
-            <Upload className="w-3.5 h-3.5" />
-            <span>{t.uploadFile}</span>
-            <input
-              type="file"
-              accept=".json,.csv"
-              className="hidden"
-              onChange={(e) => handleFileUpload(e.target.files?.[0])}
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => setRawInput(format === 'csv' ? SAMPLE_CSV : SAMPLE_JSON)}
-            className="text-[#e09f5a] hover:underline"
-          >
-            {t.insertSample(format.toUpperCase())}
-          </button>
-        </div>
-
-        <textarea
-          rows={7}
-          value={rawInput}
-          onChange={(e) => setRawInput(e.target.value)}
-          placeholder={
-            format === 'csv'
-              ? 'release_title,release_category,release_type,release_date,release_spotify_url,song_title,version_tag,duration_ms,song_spotify_url'
-              : '{ "releases": [ ... ] }'
-          }
-          className="w-full rounded-xl bg-[#0b0c10] border border-white/10 p-3 font-mono-num text-xs text-[#f3efe6] focus:outline-none focus:border-[#e09f5a]"
-        />
-
-        <button
-          type="button"
-          onClick={handleImportCatalog}
-          disabled={!rawInput.trim()}
-          className="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] disabled:opacity-40 text-sm font-semibold text-white transition-colors"
-        >
-          {t.importToArtistBtn}
-        </button>
-
-        {importResult && (
-          <div className="flex items-center gap-2 text-sm text-[#5fb38e]">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{importResult}</span>
-          </div>
-        )}
-        {importError && (
-          <div className="flex items-center gap-2 text-sm text-[#e87c6f]">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{importError}</span>
-          </div>
-        )}
-      </section>
-
-      <AccountSecuritySection />
+      </div>
     </div>
   );
 }
@@ -862,11 +1005,13 @@ function PrivacySettingsSection() {
             </span>
             <span>·</span>
             <span>
-              {lang === 'uk' ? 'Нотатки' : 'Notes'}: <strong className="text-[#f3efe6]">{modeLabel(privacy.notesVisibility)}</strong>
+              {lang === 'uk' ? 'Нотатки' : 'Notes'}:{' '}
+              <strong className="text-[#f3efe6]">{modeLabel(privacy.notesVisibility)}</strong>
             </span>
             <span>·</span>
             <span>
-              {t.tabFriends}: <strong className="text-[#f3efe6]">{modeLabel(privacy.connectionsVisibility)}</strong>
+              {t.tabFriends}:{' '}
+              <strong className="text-[#f3efe6]">{modeLabel(privacy.connectionsVisibility)}</strong>
             </span>
           </div>
 
@@ -875,7 +1020,11 @@ function PrivacySettingsSection() {
             onClick={() => setFineTuneOpen((v) => !v)}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#e09f5a] hover:underline cursor-pointer"
           >
-            {fineTuneOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            {fineTuneOpen ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
             <span>{t.privacyFineTune}</span>
           </button>
 
@@ -978,14 +1127,15 @@ function PrivacySettingsSection() {
   );
 }
 
-function AccountSecuritySection() {
-  const { user, logout, refreshMe } = useAuth();
+function TelegramIntegrationCard({
+  isOpen,
+  onToggle,
+}: {
+  isOpen: boolean;
+  onToggle: () => void;
+}) {
+  const { user, refreshMe } = useAuth();
   const { t, lang } = usePreferences();
-
-  const [curPw, setCurPw] = useState('');
-  const [newPw, setNewPw] = useState('');
-  const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [pwBusy, setPwBusy] = useState(false);
 
   const [tgBotUsername, setTgBotUsername] = useState<string | null>(null);
   const [tgDeepLink, setTgDeepLink] = useState<string | null>(null);
@@ -994,16 +1144,7 @@ function AccountSecuritySection() {
   const [tgSavedAt, setTgSavedAt] = useState(false);
   const [tgErr, setTgErr] = useState<string | null>(null);
 
-  const [blockedUsers, setBlockedUsers] = useState<BlockedUserItem[]>([]);
-  const [delPw, setDelPw] = useState('');
-  const [delErr, setDelErr] = useState<string | null>(null);
-  const [delBusy, setDelBusy] = useState(false);
-
   useEffect(() => {
-    api
-      .getBlockedUsers()
-      .then((res) => setBlockedUsers(res.blocks))
-      .catch(() => {});
     api
       .getAuthProviders()
       .then((res) => setTgBotUsername(res.telegramBotUsername))
@@ -1059,7 +1200,7 @@ function AccountSecuritySection() {
       await api.updateTelegramSettings(patch);
       await refreshMe();
       setTgSavedAt(true);
-      setTimeout(() => setTgSavedAt(false), 1800);
+      window.setTimeout(() => setTgSavedAt(false), 1800);
     } catch (err) {
       setTgErr(err instanceof Error ? err.message : t.errorText);
     } finally {
@@ -1068,236 +1209,289 @@ function AccountSecuritySection() {
   };
 
   return (
+    <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] overflow-hidden">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={isOpen}
+        className="w-full p-4 sm:p-5 flex items-center justify-between gap-2 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Send className="w-4 h-4 text-[#38bdf8] shrink-0" />
+          <h2 className="font-display text-sm sm:text-base font-bold text-[#f3efe6] truncate">
+            {t.tgLinkTitle}
+          </h2>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {user?.telegramLinked ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#5fb38e]/15 border border-[#5fb38e]/30 text-[11px] font-medium text-[#7cc9a7]">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>{t.tgLinkedStatus}</span>
+            </span>
+          ) : (
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] bg-white/5 text-[#9ca3af] border border-white/10">
+              {t.tgNotLinkedStatus}
+            </span>
+          )}
+          {isOpen ? (
+            <ChevronUp className="w-4 h-4 text-[#9ca3af]" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-[#9ca3af]" />
+          )}
+        </div>
+      </button>
+
+      {isOpen && (
+        <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-white/[0.06] space-y-4">
+          {user?.telegramLinked ? (
+            <div className="space-y-4">
+              {/* Bot Language Selector */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-[#d1d5db]">
+                  <Globe className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                  <span>
+                    {lang === 'uk' ? 'Мова бота в Telegram' : 'Telegram Bot Language'}
+                  </span>
+                </div>
+                <div className="inline-flex rounded-xl bg-[#0b0c10] border border-white/10 p-0.5">
+                  {(['uk', 'en'] as const).map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      disabled={tgSettingsBusy}
+                      onClick={() => void handleUpdateTelegramSettings({ telegramLang: code })}
+                      className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        tgLang === code
+                          ? 'bg-[#38bdf8]/20 text-[#7dd3fc] border border-[#38bdf8]/35'
+                          : 'text-[#9ca3af] hover:text-[#f3efe6] border border-transparent'
+                      }`}
+                    >
+                      {code === 'uk' ? 'UA' : 'EN'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Master Push Notifications Toggle */}
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0b0c10]/70 border border-white/[0.06] px-3 py-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Bell className="w-4 h-4 text-[#e09f5a] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#f3efe6]">
+                      {lang === 'uk' ? 'Сповіщення в Telegram' : 'Telegram Notifications'}
+                    </div>
+                    <div className="text-[11px] text-[#9ca3af]">
+                      {lang === 'uk'
+                        ? 'Отримувати сповіщення та дайджест у чат бота'
+                        : 'Receive alerts and weekly digest in bot chat'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={tgNotifsEnabled}
+                  disabled={tgSettingsBusy}
+                  onClick={() =>
+                    void handleUpdateTelegramSettings({
+                      telegramNotificationsEnabled: !tgNotifsEnabled,
+                    })
+                  }
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                    tgNotifsEnabled
+                      ? 'bg-[#5fb38e]/30 border-[#5fb38e]/60'
+                      : 'bg-white/10 border-white/15'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                      tgNotifsEnabled
+                        ? 'translate-x-4 bg-[#7cc9a7]'
+                        : 'translate-x-0.5 bg-[#9ca3af]'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Category Sub-Toggles */}
+              <div
+                className={`grid grid-cols-1 sm:grid-cols-2 gap-2 transition-opacity ${
+                  tgNotifsEnabled ? 'opacity-100' : 'opacity-45 pointer-events-none'
+                }`}
+              >
+                {(
+                  [
+                    {
+                      key: 'dm',
+                      icon: MessageSquare,
+                      labelUk: 'Особисті повідомлення',
+                      labelEn: 'Direct messages',
+                    },
+                    {
+                      key: 'social',
+                      icon: Users,
+                      labelUk: 'Підписники та друзі',
+                      labelEn: 'Followers & friends',
+                    },
+                    {
+                      key: 'comments',
+                      icon: Bell,
+                      labelUk: 'Коментарі та реакції',
+                      labelEn: 'Comments & reactions',
+                    },
+                    {
+                      key: 'badges',
+                      icon: Award,
+                      labelUk: 'Секретні бейджі',
+                      labelEn: 'Secret badges',
+                    },
+                    {
+                      key: 'weeklyDigest',
+                      icon: Calendar,
+                      labelUk: 'Тижневий дайджест',
+                      labelEn: 'Weekly digest',
+                    },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  const enabled = tgPrefs[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      disabled={tgSettingsBusy || !tgNotifsEnabled}
+                      onClick={() =>
+                        void handleUpdateTelegramSettings({
+                          telegramNotifPrefs: { [item.key]: !enabled },
+                        })
+                      }
+                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
+                        enabled
+                          ? 'bg-[#e09f5a]/10 border-[#e09f5a]/30 text-[#f3efe6]'
+                          : 'bg-[#0b0c10]/60 border-white/[0.06] text-[#9ca3af]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 truncate">
+                        <Icon className="w-3.5 h-3.5 shrink-0 text-[#e09f5a]" />
+                        <span className="truncate">
+                          {lang === 'uk' ? item.labelUk : item.labelEn}
+                        </span>
+                      </span>
+                      <span
+                        className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                          enabled
+                            ? 'bg-[#e09f5a] border-[#e09f5a] text-[#0b0c10]'
+                            : 'border-white/20 bg-transparent'
+                        }`}
+                      >
+                        {enabled && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={tgBusy}
+                  onClick={() => void handleUnlinkTelegram()}
+                  className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-[#d95d4e]/20 border border-white/10 text-xs font-medium text-[#f3efe6] hover:text-[#e87c6f] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {tgBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Unlink className="w-3.5 h-3.5" />
+                  )}
+                  <span>{t.tgUnlinkBtn}</span>
+                </button>
+                {tgSavedAt && (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[#7cc9a7]">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{t.privacyAutoSaved}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : !tgBotUsername ? (
+            <p className="text-xs text-[#9ca3af]">{t.tgBotNotConfigured}</p>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={tgBusy}
+                  onClick={() => void handleStartTelegramLink()}
+                  className="h-9 px-4 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/35 text-xs font-semibold text-[#7dd3fc] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {tgBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  <span>{t.tgLinkBtn}</span>
+                </button>
+                {tgDeepLink && (
+                  <button
+                    type="button"
+                    onClick={() => void refreshMe()}
+                    className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/15 text-xs font-medium text-[#f3efe6] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{t.tgRefreshStatusBtn}</span>
+                  </button>
+                )}
+              </div>
+              {tgDeepLink && (
+                <p className="text-[11px] text-[#9ca3af]">
+                  {t.tgOpenBotHint}{' '}
+                  <a
+                    href={tgDeepLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#7dd3fc] underline break-all"
+                  >
+                    {tgDeepLink}
+                  </a>
+                </p>
+              )}
+            </div>
+          )}
+          {tgErr && <p className="text-xs text-[#e87c6f]">{tgErr}</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SecuritySettingsSection() {
+  const { user, logout, refreshMe } = useAuth();
+  const { lang } = usePreferences();
+
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwBusy, setPwBusy] = useState(false);
+
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUserItem[]>([]);
+  const [delPw, setDelPw] = useState('');
+  const [delErr, setDelErr] = useState<string | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+
+  useEffect(() => {
+    api
+      .getBlockedUsers()
+      .then((res) => setBlockedUsers(res.blocks))
+      .catch(() => {});
+  }, []);
+
+  return (
     <section className="rounded-2xl bg-[#13151c] border border-white/[0.08] p-4 sm:p-6 space-y-5">
       <div className="flex items-center gap-2">
         <Shield className="w-5 h-5 text-[#e09f5a] shrink-0" />
         <h2 className="font-display text-base sm:text-lg font-bold text-[#f3efe6]">
           {lang === 'uk' ? 'Безпека акаунта та модерація' : 'Account Security & Moderation'}
         </h2>
-      </div>
-
-      {/* Telegram Link */}
-      <div className="space-y-3 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Send className="w-4 h-4 text-[#38bdf8] shrink-0" />
-            <span className="text-xs font-semibold text-[#f3efe6]">{t.tgLinkTitle}</span>
-          </div>
-          {user?.telegramLinked ? (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#5fb38e]/15 border border-[#5fb38e]/30 text-[11px] font-medium text-[#7cc9a7]">
-              <CheckCircle2 className="w-3 h-3" />
-              {t.tgLinkedStatus}
-            </span>
-          ) : (
-            <span className="text-[11px] text-[#9ca3af]">{t.tgNotLinkedStatus}</span>
-          )}
-        </div>
-
-        {user?.telegramLinked ? (
-          <div className="space-y-4">
-            {/* Bot Language Selector */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2 text-xs text-[#d1d5db]">
-                <Globe className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
-                <span>
-                  {lang === 'uk' ? 'Мова бота в Telegram' : 'Telegram Bot Language'}
-                </span>
-              </div>
-              <div className="inline-flex rounded-xl bg-[#13151c] border border-white/10 p-0.5">
-                {(['uk', 'en'] as const).map((code) => (
-                  <button
-                    key={code}
-                    type="button"
-                    disabled={tgSettingsBusy}
-                    onClick={() => void handleUpdateTelegramSettings({ telegramLang: code })}
-                    className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                      tgLang === code
-                        ? 'bg-[#38bdf8]/20 text-[#7dd3fc] border border-[#38bdf8]/35'
-                        : 'text-[#9ca3af] hover:text-[#f3efe6] border border-transparent'
-                    }`}
-                  >
-                    {code === 'uk' ? 'UA' : 'EN'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Master Push Notifications Toggle */}
-            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#13151c]/80 border border-white/[0.06] px-3 py-2.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <Bell className="w-4 h-4 text-[#e09f5a] shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-[#f3efe6]">
-                    {lang === 'uk' ? 'Сповіщення в Telegram' : 'Telegram Notifications'}
-                  </div>
-                  <div className="text-[11px] text-[#9ca3af]">
-                    {lang === 'uk'
-                      ? 'Отримувати сповіщення та дайджест у чат бота'
-                      : 'Receive alerts and weekly digest in bot chat'}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={tgNotifsEnabled}
-                disabled={tgSettingsBusy}
-                onClick={() =>
-                  void handleUpdateTelegramSettings({
-                    telegramNotificationsEnabled: !tgNotifsEnabled,
-                  })
-                }
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                  tgNotifsEnabled
-                    ? 'bg-[#5fb38e]/30 border-[#5fb38e]/60'
-                    : 'bg-white/10 border-white/15'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-                    tgNotifsEnabled
-                      ? 'translate-x-4 bg-[#7cc9a7]'
-                      : 'translate-x-0.5 bg-[#9ca3af]'
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* Category Sub-Toggles */}
-            <div
-              className={`grid grid-cols-1 sm:grid-cols-2 gap-2 transition-opacity ${
-                tgNotifsEnabled ? 'opacity-100' : 'opacity-45 pointer-events-none'
-              }`}
-            >
-              {(
-                [
-                  {
-                    key: 'dm',
-                    icon: MessageSquare,
-                    labelUk: 'Особисті повідомлення',
-                    labelEn: 'Direct messages',
-                  },
-                  {
-                    key: 'social',
-                    icon: Users,
-                    labelUk: 'Підписники та друзі',
-                    labelEn: 'Followers & friends',
-                  },
-                  {
-                    key: 'comments',
-                    icon: Bell,
-                    labelUk: 'Коментарі та реакції',
-                    labelEn: 'Comments & reactions',
-                  },
-                  {
-                    key: 'badges',
-                    icon: Award,
-                    labelUk: 'Секретні бейджі',
-                    labelEn: 'Secret badges',
-                  },
-                  {
-                    key: 'weeklyDigest',
-                    icon: Calendar,
-                    labelUk: 'Тижневий дайджест',
-                    labelEn: 'Weekly digest',
-                  },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const enabled = tgPrefs[item.key];
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    disabled={tgSettingsBusy || !tgNotifsEnabled}
-                    onClick={() =>
-                      void handleUpdateTelegramSettings({
-                        telegramNotifPrefs: { [item.key]: !enabled },
-                      })
-                    }
-                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
-                      enabled
-                        ? 'bg-[#e09f5a]/10 border-[#e09f5a]/30 text-[#f3efe6]'
-                        : 'bg-[#13151c]/60 border-white/[0.06] text-[#9ca3af]'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2 truncate">
-                      <Icon className="w-3.5 h-3.5 shrink-0 text-[#e09f5a]" />
-                      <span className="truncate">{lang === 'uk' ? item.labelUk : item.labelEn}</span>
-                    </span>
-                    <span
-                      className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
-                        enabled
-                          ? 'bg-[#e09f5a] border-[#e09f5a] text-[#0b0c10]'
-                          : 'border-white/20 bg-transparent'
-                      }`}
-                    >
-                      {enabled && <Check className="w-3 h-3 stroke-[3]" />}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <button
-                type="button"
-                disabled={tgBusy}
-                onClick={() => void handleUnlinkTelegram()}
-                className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-[#d95d4e]/20 border border-white/10 text-xs font-medium text-[#f3efe6] hover:text-[#e87c6f] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {tgBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlink className="w-3.5 h-3.5" />}
-                <span>{t.tgUnlinkBtn}</span>
-              </button>
-              {tgSavedAt && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-[#7cc9a7]">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  {t.privacyAutoSaved}
-                </span>
-              )}
-            </div>
-          </div>
-        ) : !tgBotUsername ? (
-          <p className="text-xs text-[#9ca3af]">{t.tgBotNotConfigured}</p>
-        ) : (
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={tgBusy}
-                onClick={() => void handleStartTelegramLink()}
-                className="h-9 px-4 rounded-xl bg-[#38bdf8]/15 hover:bg-[#38bdf8]/25 border border-[#38bdf8]/35 text-xs font-semibold text-[#7dd3fc] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {tgBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                <span>{t.tgLinkBtn}</span>
-              </button>
-              {tgDeepLink && (
-                <button
-                  type="button"
-                  onClick={() => void refreshMe()}
-                  className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/15 text-xs font-medium text-[#f3efe6] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{t.tgRefreshStatusBtn}</span>
-                </button>
-              )}
-            </div>
-            {tgDeepLink && (
-              <p className="text-[11px] text-[#9ca3af]">
-                {t.tgOpenBotHint}{' '}
-                <a
-                  href={tgDeepLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[#7dd3fc] underline break-all"
-                >
-                  {tgDeepLink}
-                </a>
-              </p>
-            )}
-          </div>
-        )}
-        {tgErr && <p className="text-xs text-[#e87c6f]">{tgErr}</p>}
       </div>
 
       {/* Change / Set Password */}
@@ -1357,9 +1551,10 @@ function AccountSecuritySection() {
           <button
             type="submit"
             disabled={pwBusy}
-            className="h-9 px-4 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] text-[#0b0c10] text-xs font-semibold cursor-pointer"
+            className="h-9 px-4 rounded-xl bg-[#e09f5a] hover:bg-[#d18f49] text-[#0b0c10] text-xs font-semibold cursor-pointer inline-flex items-center gap-2"
           >
-            {lang === 'uk' ? 'Оновити пароль' : 'Update password'}
+            {pwBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>{lang === 'uk' ? 'Оновити пароль' : 'Update password'}</span>
           </button>
           {pwMsg && (
             <span className={`text-xs ${pwMsg.ok ? 'text-[#5fb38e]' : 'text-[#e87c6f]'}`}>
@@ -1370,11 +1565,19 @@ function AccountSecuritySection() {
       </form>
 
       {/* Blocked Users */}
-      {blockedUsers.length > 0 && (
-        <div className="space-y-2.5 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-4">
-          <div className="text-xs font-semibold text-[#f3efe6]">
-            {lang === 'uk' ? `Заблоковані користувачі (${blockedUsers.length})` : `Blocked Users (${blockedUsers.length})`}
-          </div>
+      <div className="space-y-2.5 rounded-xl bg-[#0b0c10]/60 border border-white/[0.06] p-4">
+        <div className="text-xs font-semibold text-[#f3efe6]">
+          {lang === 'uk'
+            ? `Заблоковані користувачі (${blockedUsers.length})`
+            : `Blocked Users (${blockedUsers.length})`}
+        </div>
+        {blockedUsers.length === 0 ? (
+          <p className="text-xs text-[#9ca3af]">
+            {lang === 'uk'
+              ? 'Список заблокованих користувачів порожній.'
+              : 'Your blocked users list is empty.'}
+          </p>
+        ) : (
           <div className="space-y-2">
             {blockedUsers.map((b) => (
               <div key={b.id} className="flex items-center justify-between gap-2 text-xs">
@@ -1394,8 +1597,8 @@ function AccountSecuritySection() {
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Delete Account */}
       <form
@@ -1425,15 +1628,18 @@ function AccountSecuritySection() {
             required
             value={delPw}
             onChange={(e) => setDelPw(e.target.value)}
-            placeholder={lang === 'uk' ? 'Введіть пароль для підтвердження' : 'Enter password to confirm'}
+            placeholder={
+              lang === 'uk' ? 'Введіть пароль для підтвердження' : 'Enter password to confirm'
+            }
             className="flex-1 h-9 px-3 rounded-xl bg-[#0b0c10] border border-[#d95d4e]/35 text-xs text-[#f3efe6]"
           />
           <button
             type="submit"
             disabled={delBusy}
-            className="h-9 px-4 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] text-white text-xs font-semibold cursor-pointer"
+            className="h-9 px-4 rounded-xl bg-[#d95d4e] hover:bg-[#c84d3e] text-white text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-2"
           >
-            {lang === 'uk' ? 'Видалити акаунт' : 'Delete account'}
+            {delBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>{lang === 'uk' ? 'Видалити акаунт' : 'Delete account'}</span>
           </button>
         </div>
         {delErr && <p className="text-xs text-[#e87c6f]">{delErr}</p>}
